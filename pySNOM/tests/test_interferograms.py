@@ -7,6 +7,7 @@ import numpy as np
 import pySNOM
 from pySNOM import readers
 from pySNOM.interferograms import (
+    InterpolateInterferogram,
     NeaInterferogram,
     ProcessSingleChannel,
     ProcessMultiChannels,
@@ -87,6 +88,22 @@ class test_Neaspectrum(unittest.TestCase):
                     np.testing.assert_allclose(
                         s_linescan.data[channel][point, 0], s_point.data[channel]
                     )
+
+    def test_interpolation_shorter_run(self):
+        # The first position jumps in most runs, so the common axis starts before the last run
+        maxis = np.tile(np.arange(10, 60, dtype=float), (3, 1))
+        maxis[:2, 0] = 4
+        real = 1 + 0.1 * (-1) ** np.arange(50) * np.ones((3, 1))
+
+        for method in ("spline", "linear"):
+            for ifg in (real, real * np.exp(1.5j)):
+                newifg, newmaxis = InterpolateInterferogram(method=method).transform(
+                    ifg, maxis
+                )
+                outside = newmaxis[2] < maxis[2, 0]
+                self.assertTrue(outside.any())
+                np.testing.assert_allclose(newifg[2, outside], ifg[2, 0])
+                np.testing.assert_allclose(newifg[2, -1], ifg[2, -1])
 
 
 if __name__ == "__main__":

@@ -216,8 +216,9 @@ class InterpolateInterferogram(Transformation):
         -------
         tuple of ndarray
             Interpolated interferograms and their uniform mirror-position
-            axis. Inputs with unsupported dimensionality are returned
-            unchanged.
+            axis. Where a row of a 2-D array does not reach the ends of the
+            common axis, its first or last value is used. Inputs with
+            unsupported dimensionality are returned unchanged.
         """
         # if np.iscomplex(ifg).any():
         newifg = np.zeros(np.shape(ifg)) * complex(1j)
@@ -251,16 +252,19 @@ class InterpolateInterferogram(Transformation):
         elif ifg.ndim == 2:
             newcoords = np.linspace(startM, stopM, num=np.shape(maxis)[1])
             for i in range(np.shape(ifg)[0]):
+                # Runs can be shorter than the common axis: hold their first or last
+                # value there, because extrapolated splines diverge
+                coords = np.clip(newcoords, np.min(maxis[i]), np.max(maxis[i]))
                 if np.iscomplex(ifg[i][:]).any():
                     interpR = interp_object(maxis[i][:], np.real(ifg[i][:]))
                     interpI = interp_object(maxis[i][:], np.imag(ifg[i][:]))
-                    newifgR = interpR(newcoords)
-                    newifgI = interpI(newcoords)
+                    newifgR = interpR(coords)
+                    newifgI = interpI(coords)
                     newifg[i][:] = newifgR + newifgI * complex(1j)
                     newmaxis[i][:] = newcoords
                 else:
                     interpifg = interp_object(maxis[i][:], ifg[i][:])
-                    newifg[i][:] = interpifg(newcoords)
+                    newifg[i][:] = interpifg(coords)
                     newmaxis[i][:] = newcoords
             return newifg, newmaxis
         else:
