@@ -548,9 +548,7 @@ class ProcessAllPoints(Transformation):
                 int(self.nzeros * neaifg.parameters["PixelArea"][2] / 2),
             ]
 
-            ampFullData = np.zeros((pixel_area[0], pixel_area[1], pixel_area[2]))
-            phiFullData = np.zeros(np.shape(ampFullData))
-            fFullData = np.zeros(np.shape(ampFullData))
+            fFullData = np.zeros(pixel_area)
 
             pointifg_data = dict()
             pointifg_params = dict()
@@ -584,6 +582,9 @@ class ProcessAllPoints(Transformation):
                     )
                     continue
                 else:
+                    # Each order needs its own arrays, they are stored without copying
+                    ampFullData = np.zeros(pixel_area)
+                    phiFullData = np.zeros(pixel_area)
                     for i in range(pixel_area[0]):
                         for k in range(pixel_area[1]):
                             pointifg_data[channelA] = neaifg.data[channelA][i, k, :]

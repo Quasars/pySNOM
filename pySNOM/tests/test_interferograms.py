@@ -1,3 +1,4 @@
+import copy
 import unittest
 import os
 
@@ -69,6 +70,23 @@ class test_Neaspectrum(unittest.TestCase):
         np.testing.assert_almost_equal(
             s_allpoints.data["Wavenumber"][500], 1276.2183207594132
         )
+
+    def test_fullauto_process_linescan(self):
+        # Two identical points: each order has to match the single point result
+        params = copy.deepcopy(self.ifg.parameters)
+        params["PixelArea"] = [2, 1, params["PixelArea"][2]]
+        data = {name: np.tile(values, 2) for name, values in self.ifg.data.items()}
+        linescan = NeaInterferogram(data, params)
+
+        s_linescan = ProcessAllPoints().transform(linescan)
+        s_point = ProcessMultiChannels().transform(self.ifg)
+
+        for order in range(6):
+            for channel in (f"O{order}A", f"O{order}P"):
+                for point in range(2):
+                    np.testing.assert_allclose(
+                        s_linescan.data[channel][point, 0], s_point.data[channel]
+                    )
 
 
 if __name__ == "__main__":
