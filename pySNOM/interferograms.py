@@ -10,7 +10,7 @@ import numpy as np
 import copy
 from enum import Enum
 from scipy import signal
-from scipy.fft import fft, fftshift
+from scipy.fft import fft
 from scipy.interpolate import CubicSpline, interp1d
 from pySNOM.spectra import NeaSpectrum
 
@@ -171,7 +171,7 @@ class ProcessInterferogram(Transformation):
             Positive-frequency complex spectrum after centering and FFT.
         ndarray
             Wavenumber axis corresponding to the returned spectrum, in
-            inverse centimetres.
+            inverse centimetres. It starts at zero.
         """
         # Find the location index of the WLP
         wlpidx = self.wlpidx
@@ -185,16 +185,14 @@ class ProcessInterferogram(Transformation):
         else:
             w = np.ones(np.shape(ifg))
         ifg = ifg - np.mean(ifg)
-        # Calculate FFT
-        complex_spectrum = fftshift(fft(ifg * w, self.nzeros * len(ifg)))
+        # Calculate FFT, only with zero and positive frequencies
+        npoints = self.nzeros * len(ifg)
+        complex_spectrum = fft(ifg * w, npoints)[: npoints - npoints // 2]
         # Calculate frequency axis
-        stepsizes = np.median(np.diff(maxis * 1e6))
-        Fs = 1 / np.mean(stepsizes)
-        faxis = (Fs / 2) * np.linspace(-1, 1, len(complex_spectrum)) * 10000 / 2
-        return (
-            complex_spectrum[int(len(faxis) / 2) :],
-            faxis[int(len(faxis) / 2) :],
-        )
+        stepsize = np.median(np.diff(maxis * 1e6))
+        # the optical path difference is twice the mirror displacement
+        faxis = np.arange(len(complex_spectrum)) / (npoints * stepsize) * 10000 / 2
+        return complex_spectrum, faxis
 
 
 class InterpolateInterferogram(Transformation):

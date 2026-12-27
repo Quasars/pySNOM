@@ -48,7 +48,7 @@ class test_Neaspectrum(unittest.TestCase):
 
         np.testing.assert_almost_equal(a2[500], 62.18682449597315)
         np.testing.assert_almost_equal(p2[500], 2.7921248371008596)
-        np.testing.assert_almost_equal(wn2[500], 1276.2183207594132)
+        np.testing.assert_almost_equal(wn2[500], 1274.632111909)
 
     def test_multichannel_process(self):
         s_multichannel = ProcessMultiChannels(apod=True).transform(self.ifg)
@@ -60,7 +60,7 @@ class test_Neaspectrum(unittest.TestCase):
             s_multichannel.data["O3P"][500], -0.9999766071179981
         )
         np.testing.assert_almost_equal(
-            s_multichannel.data["Wavenumber"][500], 1276.2183207594132
+            s_multichannel.data["Wavenumber"][500], 1274.632111909
         )
 
     def test_fullauto_process(self):
@@ -71,7 +71,7 @@ class test_Neaspectrum(unittest.TestCase):
             s_allpoints.data["O3P"][500], -0.9999766071179981
         )
         np.testing.assert_almost_equal(
-            s_allpoints.data["Wavenumber"][500], 1276.2183207594132
+            s_allpoints.data["Wavenumber"][500], 1274.632111909
         )
 
     def test_multichannel_simple_output(self):
@@ -251,6 +251,29 @@ class TestProcessInterferogram(unittest.TestCase):
         spectrum, _ = process.transform(ifg(600e-6), maxis)
         expected, _ = ProcessInterferogram().transform(ifg(600e-6), maxis)
         np.testing.assert_array_equal(spectrum, expected)
+
+    def test_wavenumbers(self):
+        step = 0.4e-6
+        for npoints in (256, 255):
+            maxis = np.arange(npoints) * step
+            for nzeros in (1, 3, 4):
+                # periods are exactly in the interferogram, so the peak is in one point
+                for periods in (10, 100):
+                    ifg = np.cos(2 * np.pi * periods * np.arange(npoints) / npoints)
+                    spectrum, wn = ProcessInterferogram(
+                        apod=False, nzeros=nzeros
+                    ).transform(ifg, maxis)
+                    self.assertEqual(wn[0], 0)
+                    self.assertEqual(len(wn), len(spectrum))
+                    # the optical path difference is twice the mirror displacement
+                    wavelength = 2 * npoints * step / periods
+                    with self.subTest(npoints=npoints, nzeros=nzeros, periods=periods):
+                        np.testing.assert_allclose(
+                            wn[periods * nzeros], 0.01 / wavelength
+                        )
+                        np.testing.assert_allclose(
+                            np.abs(spectrum[periods * nzeros]), npoints / 2, rtol=0.01
+                        )
 
     def test_window_default_center(self):
         for npoints in (100, 101):
