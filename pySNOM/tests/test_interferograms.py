@@ -106,5 +106,78 @@ class test_Neaspectrum(unittest.TestCase):
                 np.testing.assert_allclose(newifg[2, -1], ifg[2, -1])
 
 
+class TestInterpolateInterferogram(unittest.TestCase):
+    def setUp(self):
+        # not uniform, but the ends are the same as of the uniform axis
+        self.uniform = np.linspace(0, 10, 21)
+        self.maxis = self.uniform + 0.2 * np.sin(np.pi * self.uniform / 5)
+
+    def test_single_interferogram(self):
+        for method in ("spline", "linear"):
+            for factor in (1, 1 + 2j):
+                with self.subTest(method=method, factor=factor):
+                    ifg, maxis = InterpolateInterferogram(method).transform(
+                        factor * (3 * self.maxis + 1), self.maxis
+                    )
+                    np.testing.assert_allclose(maxis, self.uniform, atol=1e-12)
+                    np.testing.assert_allclose(ifg, factor * (3 * self.uniform + 1))
+
+    def test_same_as_single_run(self):
+        ifg = np.cos(self.maxis) + 1j * np.sin(self.maxis)
+        single, single_maxis = InterpolateInterferogram().transform(ifg, self.maxis)
+        runs, runs_maxis = InterpolateInterferogram().transform(
+            ifg[np.newaxis], self.maxis[np.newaxis]
+        )
+        np.testing.assert_allclose(single, runs[0])
+        np.testing.assert_allclose(single_maxis, runs_maxis[0])
+
+    def test_short_run(self):
+        # the last run covers only the positions from 2 to 8
+        maxis = np.stack([self.uniform] * 2 + [np.linspace(2, 8, 21)])
+        expected = np.clip(self.uniform, 2, 8)
+        for method in ("spline", "linear"):
+            for factor in (1, 1 + 2j):
+                with self.subTest(method=method, factor=factor):
+                    ifg, newmaxis = InterpolateInterferogram(method).transform(
+                        factor * maxis, maxis
+                    )
+                    np.testing.assert_allclose(newmaxis, [self.uniform] * 3)
+                    np.testing.assert_allclose(
+                        ifg[:2], [factor * self.uniform] * 2, atol=1e-12
+                    )
+                    np.testing.assert_allclose(ifg[2], factor * expected)
+
+
+class TestProcessAllPoints(unittest.TestCase):
+    def test_orders_are_independent(self):
+        points, averaging, depth = 2, 2, 64
+        maxis = np.tile(np.linspace(0, 100e-6, depth), (points, averaging))
+        position = maxis - 40e-6
+        data = {"M": maxis}
+        for order, period in ((2, 10e-6), (3, 15e-6)):
+            scale = order * np.array([[1], [2]])  # each point is different
+            data[f"O{order}A"] = scale * (2 + np.cos(2 * np.pi * position / period))
+            data[f"O{order}P"] = 0.1 * scale * np.exp(-((position / 20e-6) ** 2))
+        params = {
+            "Scan": "Fourier Scan",
+            "PixelArea": [points, 1, depth],
+            "Averaging": averaging,
+        }
+        spectra = ProcessAllPoints().transform(NeaInterferogram(dict(data), params))
+
+        point_params = {**params, "PixelArea": [1, 1, depth]}
+        for i in range(points):
+            point = NeaInterferogram({c: d[i] for c, d in data.items()}, point_params)
+            for order in (2, 3):
+                with self.subTest(point=i, order=order):
+                    amp, phi, wn = ProcessSingleChannel(
+                        order, simpleoutput=True
+                    ).transform(point)
+                    np.testing.assert_allclose(spectra.data[f"O{order}A"][i, 0], amp)
+                    np.testing.assert_allclose(spectra.data[f"O{order}P"][i, 0], phi)
+                    np.testing.assert_allclose(spectra.data["Wavenumber"][i, 0], wn)
+        self.assertFalse(np.allclose(spectra.data["O2A"], spectra.data["O3A"]))
+
+
 if __name__ == "__main__":
     unittest.main()

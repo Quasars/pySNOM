@@ -234,8 +234,10 @@ class InterpolateInterferogram(Transformation):
 
         # in case of processing multiple interferograms in a 2d array we have to take the median
         # sometimes the point locations has large jumps at the beginning (neaspec machine artifact)
-        startM = np.min(np.nanmedian(maxis, axis=0))
-        stopM = np.max(np.nanmedian(maxis, axis=0))
+        # a 1d axis is handled as a single run, its median would be only one number
+        medianM = np.nanmedian(np.atleast_2d(maxis), axis=0)
+        startM = np.min(medianM)
+        stopM = np.max(medianM)
 
         if ifg.ndim == 1:
             newcoords = np.linspace(startM, stopM, num=len(maxis))
