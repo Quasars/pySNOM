@@ -29,7 +29,9 @@ class NeaInterferogram(NeaSpectrum):
     data : dict
         Dictionary mapping channel names to raw interferogram arrays. For
         line scans and hyperscans, arrays are reshaped to
-        ``(PixelArea[0], PixelArea[1], PixelArea[2] * Averaging)``.
+        ``(PixelArea[0], PixelArea[1], PixelArea[2] * Averaging)``. The
+        dictionary itself is copied and does not change, but the arrays can
+        share memory with the original ones.
     parameters : dict
         Measurement parameter dictionary containing at least ``"PixelArea"``
         and ``"Averaging"`` entries.
@@ -64,7 +66,8 @@ class NeaInterferogram(NeaSpectrum):
     @data.setter
     def data(self, value):
         """Data setter to reshape properly"""
-        self._data = Tools.reshape_ifg_data(value, self._parameters)
+        # copy the dictionary, so that the original one does not change
+        self._data = Tools.reshape_ifg_data(dict(value), self._parameters)
 
     def add_channel(self, values, channelname):
         """Add a channel and reshape it to the interferogram layout.

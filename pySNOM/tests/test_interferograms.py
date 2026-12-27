@@ -41,6 +41,22 @@ class test_Neaspectrum(unittest.TestCase):
             self.multi_ifg.data["Run"][1, 0], np.asarray([0, 0, 0, 1, 1, 1])
         )
 
+    def test_original_data_is_kept(self):
+        f = "datasets/testifg_multipoints.txt"
+        file_reader = readers.NeaSpectralReader(os.path.join(pySNOM.__path__[0], f))
+        data, params = file_reader.read()
+        original = dict(data)
+
+        s = NeaInterferogram(data, params)
+        self.assertEqual(s.data["O2A"].ndim, 3)
+        s.data["new"] = s.data["O2A"]
+        s.data = data  # also if it is set later
+
+        self.assertEqual(data.keys(), original.keys())
+        for name, values in data.items():
+            self.assertIs(values, original[name])
+            self.assertEqual(np.ndim(values), 1)
+
     def test_singlechannel_process(self):
         a2, p2, wn2 = ProcessSingleChannel(order=2, simpleoutput=True).transform(
             self.ifg

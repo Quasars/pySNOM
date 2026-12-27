@@ -32,8 +32,9 @@ class NeaSpectrum:
     ----------
     data : dict
         Dictionary mapping channel names to their raw spectral data arrays.
-        The arrays are reshaped in-place (see :meth:`Tools.reshape_spectrum_data`)
-        according to `parameters`.
+        The arrays are reshaped (see :meth:`Tools.reshape_spectrum_data`)
+        according to `parameters`. The dictionary itself is copied and does not
+        change, but the arrays can share memory with the original ones.
     parameters : dict
         Measurement parameter dictionary as read from the info file (e.g.
         containing ``"PixelArea"`` and ``"Scan"`` entries). When provided and
@@ -128,7 +129,8 @@ class NeaSpectrum:
     @data.setter
     def data(self, value):
         """Data setter to reshape properly"""
-        self._data = Tools.reshape_spectrum_data(value, self._parameters)
+        # copy the dictionary, so that the original one does not change
+        self._data = Tools.reshape_spectrum_data(dict(value), self._parameters)
 
     @property
     def mode(self):

@@ -32,6 +32,22 @@ class test_Neaspectrum(unittest.TestCase):
         np.testing.assert_almost_equal(s.data["O6A"][0], 0)
 
 
+    def test_original_data_is_kept(self):
+        f = "datasets/testspectrum_multipoint.txt"
+        file_reader = readers.NeaSpectralReader(os.path.join(pySNOM.__path__[0], f))
+        data, params = file_reader.read()
+        original = dict(data)
+
+        s = spectra.NeaSpectrum(data, params)
+        self.assertEqual(s.data["O2A"].ndim, 3)
+        s.data["new"] = s.data["O2A"]
+        s.data = data  # also if it is set later
+
+        self.assertEqual(data.keys(), original.keys())
+        for name, values in data.items():
+            self.assertIs(values, original[name])
+            self.assertEqual(np.ndim(values), 1)
+
     def test_without_parameters(self):
         for params in (None, {}):
             s = spectra.NeaSpectrum({"O2A": np.arange(4)}, params, mode="PTE")
