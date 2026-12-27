@@ -12,6 +12,8 @@ from pySNOM.interferograms import (
     ProcessSingleChannel,
     ProcessMultiChannels,
     ProcessAllPoints,
+    ProcessInterferogram,
+    Tools,
 )
 
 
@@ -78,6 +80,44 @@ class test_Neaspectrum(unittest.TestCase):
         self.assertEqual(data.keys(), spectrum.data.keys())
         for name, values in data.items():
             np.testing.assert_array_equal(values, spectrum.data[name])
+
+    def test_parameters_are_kept(self):
+        original = copy.deepcopy(self.ifg.parameters)
+        for process in (
+            ProcessSingleChannel(2),
+            ProcessMultiChannels(),
+            ProcessAllPoints(),
+        ):
+            spectrum = process.transform(self.ifg)
+            self.assertEqual(spectrum.parameters, original)
+            self.assertEqual(spectrum.filename, self.ifg.filename)
+            # the same convention as for spectra saved by neaspec
+            spectrum.add_channel(spectrum.data["O2A"], "new", zerofilling=2)
+
+    def test_unknown_method(self):
+        for kwargs in ({"method": "unknown"}, {"interpmethod": "unknown"}):
+            with self.subTest(kwargs), self.assertRaisesRegex(ValueError, "unknown"):
+                ProcessSingleChannel(2, **kwargs).transform(self.ifg)
+
+    def test_unknown_values(self):
+        def process():
+            return ProcessSingleChannel(2, simpleoutput=True).transform(self.ifg)
+
+        expected, _, _ = process()
+        self.ifg.data["O2A"][100] = np.nan
+        self.ifg.data["O2P"][200] = np.nan
+        self.ifg.data["M"][[0, 300, 1023]] = np.nan
+        amp, _, _ = process()
+        np.testing.assert_allclose(amp, expected, atol=0.01 * np.max(expected))
+
+        # a run without values is ignored
+        self.ifg.data["O2A"][:1024] = np.nan
+        amp, _, _ = process()
+        self.assertTrue(np.all(np.isfinite(amp)))
+        self.ifg.data["O2A"][:] = np.nan
+        amp, _, wn = process()
+        self.assertTrue(np.all(np.isnan(amp)))
+        self.assertTrue(np.all(np.isfinite(wn)))
 
     def test_missing_channels(self):
         del self.ifg.data["O1A"], self.ifg.data["O1P"], self.ifg.data["O5A"]
@@ -162,6 +202,65 @@ class TestInterpolateInterferogram(unittest.TestCase):
                     np.testing.assert_allclose(ifg[2], factor * expected)
 
 
+    def test_order_of_positions(self):
+        ifg = np.cos(self.maxis) + 1j * np.sin(self.maxis)
+        for method in ("spline", "linear"):
+            interpolate = InterpolateInterferogram(method).transform
+            expected, expected_maxis = interpolate(ifg, self.maxis)
+            backward, maxis = interpolate(ifg[::-1], self.maxis[::-1])
+            np.testing.assert_allclose(backward, expected)
+            np.testing.assert_allclose(maxis, expected_maxis)
+            # runs measured in both directions
+            both, maxis = interpolate(
+                np.stack((ifg, ifg[::-1])), np.stack((self.maxis, self.maxis[::-1]))
+            )
+            np.testing.assert_allclose(both, [expected] * 2)
+            np.testing.assert_allclose(maxis, [expected_maxis] * 2)
+
+    def test_unknown_values(self):
+        for method in ("spline", "linear"):
+            ifg, maxis = 3 * self.maxis + 1, self.maxis.copy()
+            ifg[[0, 5]] = np.nan
+            maxis[8] = np.nan
+            out, newmaxis = InterpolateInterferogram(method).transform(ifg, maxis)
+            np.testing.assert_allclose(newmaxis, self.uniform, atol=1e-12)
+            # the first known value is held
+            expected = 3 * np.maximum(self.uniform, self.maxis[1]) + 1
+            np.testing.assert_allclose(out, expected)
+
+    def test_repeated_position(self):
+        self.maxis[5] = self.maxis[4]
+        for method in ("spline", "linear"):
+            out, _ = InterpolateInterferogram(method).transform(
+                3 * self.maxis + 1, self.maxis
+            )
+            np.testing.assert_allclose(out, 3 * self.uniform + 1)
+
+
+class TestProcessInterferogram(unittest.TestCase):
+    def test_reused(self):
+        # the white-light position of the first interferogram must not be kept
+        maxis = np.linspace(0, 800e-6, 1024)
+
+        def ifg(center):
+            x = (maxis - center) / 1e-6
+            return np.exp(-((x / 20) ** 2)) * np.cos(2 * np.pi * x / 5)
+
+        process = ProcessInterferogram()
+        process.transform(ifg(200e-6), maxis)
+        spectrum, _ = process.transform(ifg(600e-6), maxis)
+        expected, _ = ProcessInterferogram().transform(ifg(600e-6), maxis)
+        np.testing.assert_array_equal(spectrum, expected)
+
+    def test_window_default_center(self):
+        for npoints in (100, 101):
+            window = Tools.asymmetric_window(npoints)
+            self.assertEqual(len(window), npoints)
+            np.testing.assert_array_equal(
+                window, Tools.asymmetric_window(npoints, npoints // 2)
+            )
+
+
 class TestProcessAllPoints(unittest.TestCase):
     def test_orders_are_independent(self):
         points, averaging, depth = 2, 2, 64
@@ -175,9 +274,15 @@ class TestProcessAllPoints(unittest.TestCase):
         params = {
             "Scan": "Fourier Scan",
             "PixelArea": [points, 1, depth],
+            "ScanArea": [5.0, 0.0, 0.0],
             "Averaging": averaging,
         }
-        spectra = ProcessAllPoints().transform(NeaInterferogram(dict(data), params))
+        spectra = ProcessAllPoints().transform(
+            NeaInterferogram(dict(data), params, filename="map.txt")
+        )
+        self.assertEqual(spectra.parameters["ScanArea"], [5.0, 0.0, 0.0])
+        self.assertEqual(spectra.parameters["PixelArea"], [points, 1, 2 * depth])
+        self.assertEqual(spectra.filename, "map.txt")
 
         point_params = {**params, "PixelArea": [1, 1, depth]}
         for i in range(points):

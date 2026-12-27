@@ -97,13 +97,20 @@ class NeaInterferogram(NeaSpectrum):
 
 INTERPOLATORS = {"spline": CubicSpline, "linear": interp1d}
 
-# Parts of complex interferograms that can be processed
+# Calculate the interferogram to process from amplitude and phase
 COMPONENTS = {
-    "abs": np.abs,
-    "real": np.real,
-    "imag": np.imag,
-    "complex": np.asarray,
+    "abs": lambda amp, phi: np.abs(amp * np.exp(1j * phi)),
+    "real": lambda amp, phi: np.real(amp * np.exp(1j * phi)),
+    "imag": lambda amp, phi: np.imag(amp * np.exp(1j * phi)),
+    "complex": lambda amp, phi: amp * np.exp(1j * phi),
+    "simple": lambda amp, phi: amp,
 }
+
+
+def _get_option(options, name):
+    if name not in options:
+        raise ValueError(f"Unknown method {name!r}, use one of: {', '.join(options)}.")
+    return options[name]
 
 
 # TRANSFORMATIONS ------------------------------------------------------------------------------------------------------------------
@@ -139,7 +146,7 @@ class ProcessInterferogram(Transformation):
         Zero-filling factor applied to the interferogram length.
     wlpidx : int, optional
         Index of the white-light position. If omitted, use the largest
-        absolute interferogram value.
+        absolute value of each interferogram.
     """
 
     def __init__(self, apod=True, windowtype="blackmanharris", nzeros=4, wlpidx=None):
@@ -167,12 +174,13 @@ class ProcessInterferogram(Transformation):
             inverse centimetres.
         """
         # Find the location index of the WLP
-        if self.wlpidx is None:
-            self.wlpidx = np.argmax(np.abs(ifg))
+        wlpidx = self.wlpidx
+        if wlpidx is None:
+            wlpidx = np.argmax(np.abs(ifg))
         # Create apodization window
         if self.apod:
             w = Tools.asymmetric_window(
-                npoints=len(ifg), centerindex=self.wlpidx, windowtype=self.windowtype
+                npoints=len(ifg), centerindex=wlpidx, windowtype=self.windowtype
             )
         else:
             w = np.ones(np.shape(ifg))
@@ -203,6 +211,19 @@ class InterpolateInterferogram(Transformation):
     def __init__(self, method="spline"):
         self.method = method
 
+    def _interpolate(self, maxis, ifg, newmaxis):
+        """Interpolate a single run, which can have unknown values and positions in any
+        order."""
+        interpolator = _get_option(INTERPOLATORS, self.method)
+        valid = np.isfinite(maxis) & np.isfinite(ifg)
+        maxis, indices = np.unique(maxis[valid], return_index=True)  # also sorts
+        if len(maxis) < 2:
+            return np.full(len(newmaxis), np.nan)
+        # Runs can be shorter than the common axis: hold their first or last value
+        # there, because extrapolated splines diverge
+        newmaxis = np.clip(newmaxis, maxis[0], maxis[-1])
+        return interpolator(maxis, ifg[valid][indices])(newmaxis)
+
     def transform(self, ifg, maxis):
         """Interpolate one or more interferograms.
 
@@ -221,6 +242,18 @@ class InterpolateInterferogram(Transformation):
             axis. Where a row of a 2-D array does not reach the ends of the
             common axis, its first or last value is used. Inputs with
             unsupported dimensionality are returned unchanged.
+
+        Raises
+        ------
+        ValueError
+            If the interpolation method is not known.
+
+        Notes
+        -----
+        The mirror positions can be in any order; the returned axis is increasing.
+        Values that are NaN, or have an unknown position, are ignored and
+        interpolated from their neighbours. Interferograms with less than two known
+        values are NaN.
         """
         if ifg.ndim not in (1, 2):
             return ifg, maxis
@@ -229,18 +262,13 @@ class InterpolateInterferogram(Transformation):
         runs, positions = np.atleast_2d(ifg), np.atleast_2d(maxis)
 
         # sometimes the point locations have large jumps at the beginning (neaspec
-        # machine artifact), so the common axis is based on the median of the runs
-        median = np.nanmedian(positions, axis=0)
-        newmaxis = np.linspace(np.min(median), np.max(median), num=len(median))
+        # machine artifact), so the common axis is based on the median of the runs,
+        # which can be measured in different directions
+        median = np.nanmedian(np.sort(positions, axis=1), axis=0)
+        newmaxis = np.linspace(np.nanmin(median), np.nanmax(median), num=len(median))
 
-        interpolator = INTERPOLATORS[self.method]
-        # Runs can be shorter than the common axis: hold their first or last value
-        # there, because extrapolated splines diverge
         newifg = np.array(
-            [
-                interpolator(x, y)(np.clip(newmaxis, np.min(x), np.max(x)))
-                for x, y in zip(positions, runs)
-            ]
+            [self._interpolate(x, y, newmaxis) for x, y in zip(positions, runs)]
         )
         newmaxis = np.tile(newmaxis, (len(runs), 1))
         return newifg.reshape(ifg.shape), newmaxis.reshape(ifg.shape)
@@ -261,8 +289,7 @@ def _optical_orders(data):
 def _point_spectrum(data, neaifg):
     """Create a spectrum of a single point with the parameters of its interferogram."""
     parameters = copy.deepcopy(neaifg.parameters)
-    parameters["ScanArea"] = [*parameters["ScanArea"][:2], len(data["Wavenumber"])]
-    return NeaSpectrum(data, parameters)
+    return NeaSpectrum(data, parameters, filename=neaifg.filename)
 
 
 class ProcessSingleChannel(Transformation):
@@ -327,15 +354,15 @@ class ProcessSingleChannel(Transformation):
             np.reshape(neaifg.data[name], shape) for name in (channelA, channelP, "M")
         )
 
-        # Calculate the interferogram to process based on the given method
-        if self.method == "simple":
-            ifg = ifgA
-        else:
-            ifg = COMPONENTS[self.method](ifgA * np.exp(1j * ifgP))
-
+        ifg = _get_option(COMPONENTS, self.method)(ifgA, ifgP)
         ifg, maxis = InterpolateInterferogram(method=self.interpmethod).transform(
             ifg, maxis
         )
+
+        # Ignore runs without values, except if there are no others
+        valid = ~np.isnan(ifg).any(axis=1)
+        if valid.any():
+            ifg, maxis = ifg[valid], maxis[valid]
 
         # Process the runs separately and average their complex spectra
         spectra, wavenumbers = zip(
@@ -502,7 +529,8 @@ class ProcessAllPoints(Transformation):
         # only positive frequencies are kept
         npoints = self.nzeros * depth
         pixel_area = [rows, columns, npoints - npoints // 2]
-        spectra = NeaSpectrum({}, {"Scan": "Fourier Scan", "PixelArea": pixel_area})
+        parameters = {**copy.deepcopy(neaifg.parameters), "PixelArea": pixel_area}
+        spectra = NeaSpectrum({}, parameters, filename=neaifg.filename)
         for name in points[0]:
             values = [point[name] for point in points]
             spectra.data[name] = np.reshape(values, pixel_area)
@@ -588,7 +616,7 @@ class Tools:
             Window with `npoints` samples.
         """
         if centerindex is None:
-            centerindex = int(len(windowPart2) / 2)
+            centerindex = npoints // 2
 
         # Calculate the length of the two sides
         length1 = (centerindex) * 2
