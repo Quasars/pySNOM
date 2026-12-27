@@ -32,6 +32,46 @@ class test_Neaspectrum(unittest.TestCase):
         np.testing.assert_almost_equal(s.data["O6A"][0], 0)
 
 
+    def test_without_parameters(self):
+        for params in (None, {}):
+            s = spectra.NeaSpectrum({"O2A": np.arange(4)}, params, mode="PTE")
+            np.testing.assert_array_equal(s.data["O2A"], np.arange(4))
+            self.assertEqual((s.mode, s.scantype), ("PTE", "Point"))
+
+    def test_singlechannelspectrum_object(self):
+        for f, scantype, shape in (
+            ("datasets/testspectrum_singlepoint.txt", "Point", (2048,)),
+            ("datasets/testspectrum_multipoint.txt", "LineScan", (2, 1, 4)),
+        ):
+            file_reader = readers.NeaSpectralReader(os.path.join(pySNOM.__path__[0], f))
+            data, params = file_reader.read()
+            wn = np.unique(data["Wavenumber"])
+            channel = {"O3P": data["O3P"]}
+
+            s = spectra.SingleChannelSpectrum(
+                channel, wn, filename=f, parameters=params, channelname="O3P"
+            )
+
+            self.assertEqual(s.data["O3P"].shape, shape)
+            self.assertIs(s.wndata, wn)
+            self.assertEqual(s.filename, f)
+            self.assertEqual(s.parameters, params)
+            self.assertEqual((s.mode, s.scantype), ("nanoFTIR", scantype))
+            self.assertEqual((s.channel, s.order), ("O3P", 3))
+            self.assertEqual(s.channeltype.name, "Optical")
+            self.assertEqual(s.datatype.name, "Phase")
+
+    def test_singlechannelspectrum_defaults(self):
+        s = spectra.SingleChannelSpectrum({"O2A": np.ones(4)}, np.arange(4), mode="PTE")
+        self.assertEqual((s.mode, s.scantype), ("PTE", "Point"))
+        self.assertIsNone(s.filename)
+        self.assertEqual((s.channel, s.order), ("O2A", 2))
+        self.assertEqual(s.datatype.name, "Amplitude")
+
+        s.channel = "M1P"
+        self.assertEqual((s.order, s.channeltype.name), (1, "Mechanical"))
+        self.assertEqual(s.datatype.name, "Phase")
+
     def test_multipointspectrum_object(self):
         f = "datasets/testspectrum_multipoint.txt"
         file_reader = readers.NeaSpectralReader(os.path.join(pySNOM.__path__[0], f))

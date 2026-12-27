@@ -226,16 +226,9 @@ class SingleChannelSpectrum(NeaSpectrum):
         mode="nanoFTIR",
         channelname="O2A",
     ):
-        super().__init__(data, filename, parameters, mode)
+        super().__init__(data, parameters, filename=filename, mode=mode)
         self._wndata = wndata
-        self.channel = channelname
-        self.order = 0
-        self.datatype = None
-
-    @property
-    def data(self):
-        """Property - data (dict with measurement channels)"""
-        return self._data
+        self.channel = channelname  # also sets channeltype, order and datatype
 
     @property
     def wndata(self):
@@ -671,7 +664,8 @@ class Tools:
             Reshaped in place.
         params : dict
             Measurement parameter dictionary containing at least ``"Scan"``
-            and ``"PixelArea"`` entries.
+            and ``"PixelArea"`` entries. If it is empty or ``None``, the
+            channels are not reshaped.
 
         Returns
         -------
@@ -681,6 +675,9 @@ class Tools:
             ``(PixelArea[0], PixelArea[1], spectral_depth)`` for line/hyper
             scans.
         """
+        if not params:
+            return data
+
         # To compensate for the zero-filling that NeaSpec does
         n = 1
         if params["Scan"] == "Fourier Scan":
