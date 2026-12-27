@@ -72,6 +72,20 @@ class test_Neaspectrum(unittest.TestCase):
             s_allpoints.data["Wavenumber"][500], 1276.2183207594132
         )
 
+    def test_multichannel_simple_output(self):
+        data = ProcessMultiChannels(simpleoutput=True).transform(self.ifg)
+        spectrum = ProcessMultiChannels().transform(self.ifg)
+        self.assertEqual(data.keys(), spectrum.data.keys())
+        for name, values in data.items():
+            np.testing.assert_array_equal(values, spectrum.data[name])
+
+    def test_missing_channels(self):
+        del self.ifg.data["O1A"], self.ifg.data["O1P"], self.ifg.data["O5A"]
+        expected = {f"O{order}{part}" for order in (0, 2, 3, 4) for part in "AP"}
+        for process in (ProcessMultiChannels(), ProcessAllPoints()):
+            spectrum = process.transform(self.ifg)
+            self.assertEqual(set(spectrum.data), expected | {"Wavenumber"})
+
     def test_fullauto_process_linescan(self):
         # Two identical points: each order has to match the single point result
         params = copy.deepcopy(self.ifg.parameters)
