@@ -303,8 +303,10 @@ class TestProcessAllPoints(unittest.TestCase):
         spectra = ProcessAllPoints().transform(
             NeaInterferogram(dict(data), params, filename="map.txt")
         )
-        self.assertEqual(spectra.parameters["ScanArea"], [5.0, 0.0, 0.0])
-        self.assertEqual(spectra.parameters["PixelArea"], [points, 1, 2 * depth])
+        self.assertEqual(spectra.parameters, params)
+        # the same convention as for spectra saved by neaspec
+        self.assertEqual(spectra.data["O2A"].shape, (points, 1, 2 * depth))
+        spectra.add_channel(spectra.data["O2A"].ravel(), "new", zerofilling=2)
         self.assertEqual(spectra.filename, "map.txt")
 
         point_params = {**params, "PixelArea": [1, 1, depth]}

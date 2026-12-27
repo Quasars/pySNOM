@@ -493,7 +493,9 @@ class ProcessAllPoints(Transformation):
         -------
         NeaSpectrum
             Spectrum data with spatial dimensions preserved and processed
-            amplitude, phase, and wavenumber channels.
+            amplitude, phase, and wavenumber channels. The parameters are the
+            same as of the interferogram: ``PixelArea[2]`` is the number of
+            points in a single interferogram, also in spectra saved by neaspec.
         """
         rows, columns, depth = neaifg.parameters["PixelArea"]
         single_point = rows == 1 and columns == 1
@@ -524,14 +526,12 @@ class ProcessAllPoints(Transformation):
             for i, k in np.ndindex(rows, columns)
         ]
 
-        # only positive frequencies are kept
-        npoints = self.nzeros * depth
-        pixel_area = [rows, columns, npoints - npoints // 2]
-        parameters = {**copy.deepcopy(neaifg.parameters), "PixelArea": pixel_area}
-        spectra = NeaSpectrum({}, parameters, filename=neaifg.filename)
+        spectra = NeaSpectrum(
+            {}, copy.deepcopy(neaifg.parameters), filename=neaifg.filename
+        )
         for name in points[0]:
-            values = [point[name] for point in points]
-            spectra.data[name] = np.reshape(values, pixel_area)
+            values = np.array([point[name] for point in points])
+            spectra.data[name] = values.reshape(rows, columns, -1)
         return spectra
 
 
