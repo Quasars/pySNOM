@@ -314,6 +314,50 @@ class test_Neaspectrum(unittest.TestCase):
 
         np.testing.assert_allclose(scaled, np.array([3.0, 6.0, 9.0]), atol=1e-12)
 
+    def test_phase_needs_to_be_real(self):
+        wnaxis = np.array([1000.0, 1500.0, 2000.0])
+        phase = np.array([0.1, 0.2, 0.3])
+        normalize = spectra.NormalizeSpectrum()
+
+        for spectrum in (
+            np.exp(1j * phase),
+            phase.astype(complex),  # without imaginary parts
+        ):
+            for transform, args in (
+                (spectra.Scale(2.0).transform, (spectrum,)),
+                (spectra.RotatePhase(10.0).transform, (spectrum, wnaxis)),
+                (spectra.ShiftPhaseToZero().transform, (spectrum, wnaxis)),
+                (normalize.transform, (spectrum, phase)),
+                (normalize.transform, (phase, spectrum)),
+            ):
+                with self.assertRaisesRegex(ValueError, "np.angle"):
+                    transform(*args)
+
+    def test_complex_data(self):
+        spectrum = np.array([1 + 1j, 2 - 1j])
+        datatype = spectra.DataTypes.Complex
+
+        out = spectra.Scale(2.0, datatype).transform(spectrum)
+        np.testing.assert_allclose(out, 2 * spectrum)
+
+        out = spectra.NormalizeSpectrum(datatype).transform(spectrum, spectrum)
+        np.testing.assert_allclose(out, [1, 1])
+
+    def test_rotate_phase_constant_shift(self):
+        wnaxis = np.array([1000.0, 2000.0, 3000.0])
+        phase = np.array([[0.0, 0.1, 3.0], [np.nan, -3.0, 0.0]])
+
+        # the Rotate Phase preprocessor of orange-spectroscopy uses 2D arrays
+        out = spectra.RotatePhase(90.0, constant_shift=True).transform(phase, wnaxis)
+        expected = phase + np.pi / 2
+        expected[0, 2] -= 2 * np.pi
+        np.testing.assert_allclose(out, expected, atol=1e-12)
+
+        out = spectra.RotatePhase(10.0, wn_ref=1000.0).transform(phase, wnaxis)
+        expected = phase + np.deg2rad([10, 20, 30])
+        expected[0, 2] -= 2 * np.pi
+        np.testing.assert_allclose(out, expected, atol=1e-12)
+
 
 if __name__ == "__main__":
     unittest.main()

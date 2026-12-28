@@ -245,6 +245,14 @@ class SingleChannelSpectrum(NeaSpectrum):
 
 
 # TRANSFORMATIONS ------------------------------------------------------------------------------------------------------------------
+def _check_phase(*spectra):
+    """Raise an error if any of the phase spectra is complex."""
+    if any(np.iscomplexobj(spectrum) for spectrum in spectra):
+        raise ValueError(
+            "Phase needs to be real, in radians: use np.angle for complex spectra."
+        )
+
+
 class Transformation:
     """Base class for spectral data transformations.
 
@@ -330,16 +338,15 @@ class Cut(Transformation):
         return spectrum[inside], wnaxis[inside]
     
 class Scale(Transformation):
-    """Scale spectral data by a constant factor, or rotate phase by it.
+    """Scale spectral data by a constant factor.
 
     Parameters
     ----------
     factor : float, optional
-        Multiplicative scale factor. For phase data, interpreted as a
-        rotation applied via complex exponentiation.
+        Multiplicative scale factor.
     datatype : DataTypes, optional
-        Kind of data being scaled; :data:`DataTypes.Phase` is handled via
-        complex rotation, other types via plain multiplication.
+        Kind of data being scaled; scaled :data:`DataTypes.Phase` is wrapped
+        to [-pi, pi].
 
     Attributes
     ----------
@@ -359,19 +366,22 @@ class Scale(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Spectral data values. For :data:`DataTypes.Phase`, may be real
-            (radians) or complex; real values are converted to complex
-            before rotation.
+            Spectral data values. For :data:`DataTypes.Phase`, a real array
+            of angles in radians.
 
         Returns
         -------
         array_like
-            The scaled (or phase-rotated) spectrum.
+            The scaled spectrum.
+
+        Raises
+        ------
+        ValueError
+            If `datatype` is :data:`DataTypes.Phase` and `spectrum` is complex.
         """
         if self.datatype == DataTypes.Phase:
-            if not np.iscomplex(spectrum).any():
-                spectrum = np.exp(spectrum * self.factor * complex(1j))
-            return np.angle(spectrum)
+            _check_phase(spectrum)
+            return np.angle(np.exp(spectrum * self.factor * complex(1j)))
         else:
             return spectrum * self.factor
 
@@ -534,8 +544,7 @@ class RotatePhase(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Spectral data values. Real values are converted to complex
-            before rotation.
+            Phase spectrum values: a real array of angles in radians.
         wnaxis : array_like
             Wavenumber axis values corresponding to `spectrum`, used only
             when :attr:`constant_shift` is ``False``.
@@ -543,17 +552,21 @@ class RotatePhase(Transformation):
         Returns
         -------
         array_like
-            The phase (in radians) of the rotated spectrum.
+            The rotated phase spectrum in radians, wrapped to [-pi, pi].
+
+        Raises
+        ------
+        ValueError
+            If `spectrum` is complex.
         """
-        if not np.iscomplex(spectrum).any():
-            spectrum = np.exp(spectrum * complex(1j))
+        _check_phase(spectrum)
 
         if not self.constant_shift:
             angles = wnaxis * np.deg2rad(self.degree) / self.wn_ref
         else:
             angles = np.deg2rad(self.degree)
 
-        return np.angle(spectrum * np.exp(angles * complex(1j)))
+        return np.angle(np.exp((spectrum + angles) * complex(1j)))
 
 
 class ShiftPhaseToZero(Transformation):
@@ -572,8 +585,7 @@ class ShiftPhaseToZero(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Phase spectrum values. Real values are converted to complex
-            before rotation.
+            Phase spectrum values: a real array of angles in radians.
         wnaxis : array_like
             Wavenumber axis values corresponding to `spectrum`.
 
@@ -582,9 +594,14 @@ class ShiftPhaseToZero(Transformation):
         array_like
             The rotated phase spectrum (in radians), flat and equal to zero
             at `wavenumber1` and `wavenumber2`.
+
+        Raises
+        ------
+        ValueError
+            If `spectrum` is complex.
         """
-        if not np.iscomplex(spectrum).any():
-            spectrum = np.exp(spectrum * complex(1j))
+        _check_phase(spectrum)
+        spectrum = np.exp(spectrum * complex(1j))
 
         wn1idx = np.argmin(abs(wnaxis - self.wn1))
         wn2idx = np.argmin(abs(wnaxis - self.wn2))
@@ -633,7 +650,8 @@ class NormalizeSpectrum(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Spectral data values to normalize.
+            Spectral data values to normalize. For phase-like data, a real
+            array of angles in radians.
         refspectrum : array_like
             Reference spectral data values, same shape as `spectrum`.
 
@@ -643,8 +661,14 @@ class NormalizeSpectrum(Transformation):
             The normalized spectrum: for phase-like data, the (optionally
             unwrapped) phase difference between `spectrum` and
             `refspectrum`; otherwise the elementwise ratio.
+
+        Raises
+        ------
+        ValueError
+            If the data is phase-like and `spectrum` or `refspectrum` is complex.
         """
         if self.datatype == DataTypes.Phase or self.datatype == DataTypes.Topography:
+            _check_phase(spectrum, refspectrum)
             newspectrum = np.angle(
                 np.exp(spectrum * complex(1j)) / np.exp(refspectrum * complex(1j))
             )
