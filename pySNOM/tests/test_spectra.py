@@ -243,8 +243,56 @@ class test_Neaspectrum(unittest.TestCase):
             wavenumber2=1300.0,
         ).transform(spectrum, wnaxis)
 
-        np.testing.assert_allclose(cut_spectrum, np.array([20.0, 30.0, 40.0]))
-        np.testing.assert_allclose(cut_wnaxis, np.array([1000.0, 1100.0, 1200.0]))
+        np.testing.assert_allclose(cut_spectrum, np.array([20.0, 30.0, 40.0, 50.0]))
+        np.testing.assert_allclose(
+            cut_wnaxis, np.array([1000.0, 1100.0, 1200.0, 1300.0])
+        )
+
+    def test_cut_range(self):
+        spectrum = np.array([10.0, 20.0, 30.0, 40.0, 50.0])
+        wnaxis = np.array([900.0, 1000.0, 1100.0, 1200.0, 1300.0])
+
+        for limits, expected in (
+            ((0, 5000), [10, 20, 30, 40, 50]),
+            ((1000, 1200), [20, 30, 40]),
+            ((1200, 1000), [20, 30, 40]),
+            ((1040, 1200), [30, 40]),  # 1000 is the closest, but it is outside
+            ((3000, 4000), []),
+        ):
+            with self.subTest(limits=limits):
+                cut = spectra.Cut(*limits)
+                out, wn = cut.transform(spectrum, wnaxis)
+                np.testing.assert_array_equal(out, expected)
+                np.testing.assert_array_equal(wn, wnaxis[np.isin(spectrum, expected)])
+
+                # a decreasing axis selects the same points and keeps their order
+                out_reversed, wn_reversed = cut.transform(spectrum[::-1], wnaxis[::-1])
+                np.testing.assert_array_equal(out_reversed, out[::-1])
+                np.testing.assert_array_equal(wn_reversed, wn[::-1])
+
+    def test_cut_unknown_wavenumber(self):
+        out, wn = spectra.Cut(1000, 1200).transform(
+            [10.0, 20.0, 30.0, 40.0], [1000.0, np.nan, 1200.0, 1300.0]
+        )
+        np.testing.assert_array_equal(out, [10, 30])
+        np.testing.assert_array_equal(wn, [1000, 1200])
+
+    def test_cut_returns_copies(self):
+        spectrum, wnaxis = np.arange(3.0), np.arange(3.0)
+        out, wn = spectra.Cut(0, 2).transform(spectrum, wnaxis)
+        out[:], wn[:] = -1, -1
+        np.testing.assert_array_equal(spectrum, [0, 1, 2])
+        np.testing.assert_array_equal(wnaxis, [0, 1, 2])
+
+    def test_cut_invalid_shape(self):
+        wnaxis = np.arange(5.0)
+        for spectrum, wn in (
+            (np.ones((2, 1, 5)), wnaxis),
+            (np.ones((2, 1, 5)), np.ones((2, 1, 5))),
+            (np.ones(4), wnaxis),
+        ):
+            with self.assertRaises(ValueError):
+                spectra.Cut(0, 5).transform(spectrum, wn)
 
     def test_scale_transformation_phase(self):
         spectrum = np.array([0.0, np.pi / 4.0])

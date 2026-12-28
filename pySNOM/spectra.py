@@ -275,6 +275,8 @@ class Transformation:
 class Cut(Transformation):
     """Crop a spectrum to the wavenumber range [`wavenumber1`, `wavenumber2`].
 
+    Both limits are included and can be given in any order.
+
     Parameters
     ----------
     wavenumber1 : float, optional
@@ -300,19 +302,32 @@ class Cut(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Spectral data values.
+            One-dimensional spectral data values.
         wnaxis : array_like
-            Wavenumber axis values corresponding to `spectrum`.
+            Wavenumber axis values corresponding to `spectrum`, in increasing
+            or decreasing order.
 
         Returns
         -------
-        tuple of array_like
-            The cropped `(spectrum, wnaxis)` pair, restricted to the indices
-            closest to `wn1` and `wn2`.
+        tuple of ndarray
+            Copies of the `(spectrum, wnaxis)` points inside the range, in their
+            original order. They are empty if there are no points in the range.
+
+        Raises
+        ------
+        ValueError
+            If `spectrum` is not one-dimensional or its length differs from
+            the length of `wnaxis`.
         """
-        wn1idx = np.argmin(abs(wnaxis - self.wn1))
-        wn2idx = np.argmin(abs(wnaxis - self.wn2))
-        return spectrum[wn1idx:wn2idx], wnaxis[wn1idx:wn2idx]
+        spectrum, wnaxis = np.asarray(spectrum), np.asarray(wnaxis)
+        if spectrum.ndim != 1 or spectrum.shape != wnaxis.shape:
+            raise ValueError(
+                "Cut needs a 1D spectrum and a wavenumber axis of the same length."
+            )
+
+        low, high = sorted((self.wn1, self.wn2))
+        inside = (wnaxis >= low) & (wnaxis <= high)
+        return spectrum[inside], wnaxis[inside]
     
 class Scale(Transformation):
     """Scale spectral data by a constant factor, or rotate phase by it.
