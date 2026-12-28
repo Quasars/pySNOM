@@ -16,7 +16,9 @@ MeasurementModes = Enum(
     "MeasurementModes",
     ["None", "AFM", "PsHet", "WLI", "PTE", "TappingAFMIR", "ContactAFM"],
 )
-DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Topography"])
+# Data and channel types are shared with the spectra and interferograms modules: members
+# of separately defined enums are never equal, even if they have the same name.
+DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Topography", "Complex"])
 ChannelTypes = Enum("ChannelTypes", ["None", "Optical", "Mechanical"])
 
 

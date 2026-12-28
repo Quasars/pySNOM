@@ -4,7 +4,7 @@ import os
 import numpy as np
 
 import pySNOM
-from pySNOM import readers, spectra
+from pySNOM import images, interferograms, readers, spectra
 
 
 class test_Neaspectrum(unittest.TestCase):
@@ -87,6 +87,39 @@ class test_Neaspectrum(unittest.TestCase):
         s.channel = "M1P"
         self.assertEqual((s.order, s.channeltype.name), (1, "Mechanical"))
         self.assertEqual(s.datatype.name, "Phase")
+
+    def test_shared_types(self):
+        for module in (spectra, interferograms):
+            self.assertIs(module.DataTypes, images.DataTypes)
+            self.assertIs(module.ChannelTypes, images.ChannelTypes)
+
+    def test_transformations_with_datatype_of_channel(self):
+        wn = np.array([1000.0, 1500.0, 2000.0])
+        amplitude, phase = (
+            spectra.SingleChannelSpectrum({name: values}, wn, channelname=name)
+            for name, values in (
+                ("O2A", np.array([2.0, 4.0, 8.0])),
+                ("O2P", np.array([1.0, 2.0, 3.0])),
+            )
+        )
+
+        out = spectra.ConstantNormalize(2.0, datatype=amplitude.datatype).transform(
+            amplitude.data["O2A"], wn
+        )
+        np.testing.assert_allclose(out, [1.0, 2.0, 4.0])
+
+        out = spectra.LinearNormalize(1000, 2000, amplitude.datatype).transform(
+            amplitude.data["O2A"], wn
+        )
+        np.testing.assert_allclose(out, [1.0, 0.8, 1.0])
+
+        out = spectra.NormalizeSpectrum(phase.datatype).transform(
+            phase.data["O2P"], np.ones(3)
+        )
+        np.testing.assert_allclose(out, [0.0, 1.0, 2.0], atol=1e-12)
+
+        out = spectra.Scale(2.0, phase.datatype).transform(phase.data["O2P"])
+        np.testing.assert_allclose(out, [2.0, 4.0 - 2 * np.pi, 6.0 - 2 * np.pi])
 
     def test_multipointspectrum_object(self):
         f = "datasets/testspectrum_multipoint.txt"

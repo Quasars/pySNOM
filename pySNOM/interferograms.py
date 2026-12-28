@@ -12,11 +12,10 @@ from enum import Enum
 from scipy import signal
 from scipy.fft import fft
 from scipy.interpolate import CubicSpline, interp1d
+from pySNOM.images import ChannelTypes, DataTypes  # noqa: F401 (part of this module)
 from pySNOM.spectra import NeaSpectrum
 
 MeasurementModes = Enum("MeasurementModes", ["None", "nanoFTIR"])
-DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Topography"])
-ChannelTypes = Enum("ChannelTypes", ["None", "Optical", "Mechanical"])
 ScanTypes = Enum("ScanTypes", ["Point", "LineScan", "HyperScan"])
 
 

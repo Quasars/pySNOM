@@ -9,17 +9,13 @@ steps (cutting, scaling, normalizing, phase rotation and levelling), and the
 
 import numpy as np
 from enum import Enum
-from pySNOM.images import type_from_channelname
+from pySNOM.images import ChannelTypes, DataTypes, type_from_channelname
 from pySNOM.defaults import Defaults
 
 #: Supported spectral measurement modes.
 MeasurementModes = Enum(
     "MeasurementModes", ["None", "nanoFTIR", "PsHet", "PTE", "nanoRaman"]
 )
-#: Kinds of data a spectral channel can hold.
-DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Complex", "Topography"])
-#: Whether a channel is an optical or mechanical measurement channel.
-ChannelTypes = Enum("ChannelTypes", ["None", "Optical", "Mechanical"])
 #: Supported spectral scan geometries.
 ScanTypes = Enum("ScanTypes", ["Point", "LineScan", "HyperScan"])
 ScanTypes = Enum("ScanTypes", ["Point", "LineScan", "HyperScan"])
