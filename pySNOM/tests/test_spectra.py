@@ -183,6 +183,33 @@ class test_Neaspectrum(unittest.TestCase):
 
         np.testing.assert_allclose(normalized, np.array([-0.3, 0.0, 0.6]))
 
+    def test_normalize_spectrum_phase(self):
+        reference = np.array([0.5, -3.0, 3.0, 1.0, -1.0])
+        difference = np.array([2.0, 3.0, 4.0, 5.0, 6.0])
+        spectrum = np.angle(np.exp(1j * (reference + difference)))
+        wrapped = np.array([2.0, 3.0, 4.0 - 2 * np.pi, 5.0 - 2 * np.pi, 6.0 - 2 * np.pi])
+
+        out = spectra.NormalizeSpectrum().transform(spectrum, reference)
+        np.testing.assert_allclose(out, wrapped)
+
+        unwrap = spectra.NormalizeSpectrum(dounwrap=True)
+        np.testing.assert_allclose(unwrap.transform(spectrum, reference), difference)
+
+        # each spectrum of a 2D array is unwrapped separately
+        out = unwrap.transform(np.array([spectrum, spectrum]), reference)
+        np.testing.assert_allclose(out, [difference, difference])
+
+    def test_normalize_spectrum_unwrap_unknown_values(self):
+        # known neighbours always differ by less than pi
+        phase = np.array([2.0, 3.0, 4.0, 5.0, 6.0])
+        unwrap = spectra.NormalizeSpectrum(dounwrap=True)
+        for unknown in ([0], [1], [2, 3], [4], [0, 1, 2, 3, 4]):
+            with self.subTest(unknown=unknown):
+                spectrum = phase.copy()
+                spectrum[unknown] = np.nan
+                out = unwrap.transform(spectrum, np.zeros(5))
+                np.testing.assert_allclose(out, spectrum)
+
     def test_shift_phase_to_zero_linear_phase(self):
         wnaxis = np.array([900.0, 1000.0, 1100.0, 1200.0])
         # Linear phase with offset and slope; ShiftPhaseToZero should remove both.

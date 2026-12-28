@@ -253,6 +253,14 @@ def _check_phase(*spectra):
         )
 
 
+def _unwrap_known(phase):
+    """Unwrap a 1D phase spectrum, ignoring unknown values."""
+    phase = phase.copy()
+    known = np.isfinite(phase)
+    phase[known] = np.unwrap(phase[known])
+    return phase
+
+
 class Transformation:
     """Base class for spectral data transformations.
 
@@ -656,7 +664,7 @@ class NormalizeSpectrum(Transformation):
         normalized via complex division, other types via plain division.
     dounwrap : bool, optional
         If ``True`` and `datatype` is phase-like, unwrap the resulting phase
-        spectrum.
+        spectrum. Unknown values (NaN) are ignored and stay in place.
 
     Attributes
     ----------
@@ -699,7 +707,7 @@ class NormalizeSpectrum(Transformation):
                 np.exp(spectrum * complex(1j)) / np.exp(refspectrum * complex(1j))
             )
             if self.dounwrap:
-                return np.unwrap(newspectrum)
+                return np.apply_along_axis(_unwrap_known, -1, newspectrum)
             else:
                 return newspectrum
         else:
