@@ -21,16 +21,31 @@ class test_Neaspectrum(unittest.TestCase):
         np.testing.assert_equal(np.shape(s.data["O2A"])[0], 2048)
 
     def test_add_channel(self):
-        f = "datasets/testspectrum_singlepoint.txt"
-        file_reader = readers.NeaSpectralReader(os.path.join(pySNOM.__path__[0], f))
-        data, params = file_reader.read()
+        for f in ("testspectrum_singlepoint.txt", "testspectrum_multipoint.txt"):
+            path = os.path.join(pySNOM.__path__[0], "datasets", f)
+            data, params = readers.NeaSpectralReader(path).read()
+            for kwargs in ({}, {"zerofilling": 2}):
+                with self.subTest(f=f, kwargs=kwargs):
+                    s = spectra.NeaSpectrum(data, params)
+                    s.add_channel(data["O3A"], "O6A", **kwargs)
+                    np.testing.assert_array_equal(s.data["O6A"], s.data["O3A"])
+                    with self.assertRaisesRegex(ValueError, "O6A"):
+                        s.add_channel(data["O3A"], "O6A", **kwargs)
+                    with self.assertRaises(ValueError):
+                        s.add_channel(data["O3A"][:-1], "O7A", **kwargs)
+                    self.assertNotIn("O7A", s.data)
 
-        newchannel = np.zeros(np.shape(data["O3A"]))
-        s = spectra.NeaSpectrum(data, params)
-        s.add_channel(newchannel, "O6A",zerofilling=2)
+    def test_add_channel_without_parameters(self):
+        s = spectra.NeaSpectrum({"O2A": np.arange(4.0)}, None)
+        s.add_channel([1, 2, 3, 4], "new")
+        np.testing.assert_array_equal(s.data["new"], [1, 2, 3, 4])
 
-        np.testing.assert_almost_equal(s.data["O6A"][0], 0)
-
+    def test_add_channel_to_empty_spectrum(self):
+        for area, shape in (([1, 1, 2], (8,)), ([2, 1, 2], (2, 1, 4))):
+            params = {"Scan": "Fourier Scan", "PixelArea": area}
+            s = spectra.NeaSpectrum({}, params)
+            s.add_channel(np.arange(8), "O2A")
+            self.assertEqual(s.data["O2A"].shape, shape)
 
     def test_original_data_is_kept(self):
         f = "datasets/testspectrum_multipoint.txt"

@@ -143,42 +143,39 @@ class NeaSpectrum:
         """Property - scantype (ScanType Enum name)"""
         return self._parameters
 
-    def add_channel(self, values, channelname, zerofilling=1):
+    def add_channel(self, values, channelname, zerofilling=None):
         """Add a new channel to the data dictionary.
 
-        The flat `values` array is reshaped to match the pixel area recorded
-        in :attr:`parameters`, taking `zerofilling` into account for the
-        spectral axis length.
+        The `values` are reshaped to the shape of the other channels.
 
         Parameters
         ----------
         values : array_like
-            Flat array of channel values to store, whose length must equal
-            the product of the pixel area dimensions (scaled by
-            `zerofilling` along the spectral axis).
+            Channel values to store.
         channelname : str
             Name under which the channel is stored in :attr:`data`. Must not
             already exist in the data dictionary.
         zerofilling : int, optional
-            Zero-filling factor applied to the spectral axis length when
-            reshaping `values`.
+            If given, the length of the spectral axis is
+            ``PixelArea[2] * zerofilling`` instead of the length of the other
+            channels.
 
         Raises
         ------
         ValueError
-            If `channelname` already exists in :attr:`data`.
+            If `channelname` already exists in :attr:`data`, or if the number
+            of `values` does not fit.
         """
-        if channelname not in list(self._data.keys()):
-            self._data[channelname] = np.reshape(
-                values,
-                (
-                    int(self.parameters["PixelArea"][0]),
-                    int(self.parameters["PixelArea"][1]),
-                    int(self.parameters["PixelArea"][2]*zerofilling),
-                ),
-            )
+        if channelname in self._data:
+            raise ValueError(f"Channel {channelname!r} already exists.")
+
+        if zerofilling is None and self._data:
+            shape = np.shape(next(iter(self._data.values())))
         else:
-            raise ValueError
+            rows, columns, depth = self.parameters["PixelArea"]
+            points = () if rows == 1 and columns == 1 else (rows, columns)
+            shape = (*points, -1 if zerofilling is None else int(depth * zerofilling))
+        self._data[channelname] = np.reshape(values, shape)
 
 class SingleChannelSpectrum(NeaSpectrum):
     """A single measurement channel paired with its wavenumber axis.

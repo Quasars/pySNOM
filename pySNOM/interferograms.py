@@ -69,32 +69,31 @@ class NeaInterferogram(NeaSpectrum):
         self._data = Tools.reshape_ifg_data(dict(value), self._parameters)
 
     def add_channel(self, values, channelname):
-        """Add a channel and reshape it to the interferogram layout.
+        """Add a channel and reshape it to the shape of the other channels.
 
         Parameters
         ----------
         values : array_like
-            Flat channel values with a length matching the measurement
-            dimensions.
+            Channel values, as many as in the other channels.
         channelname : str
             Name under which to store the channel.
 
         Raises
         ------
         ValueError
-            If `channelname` already exists in :attr:`data`.
+            If `channelname` already exists in :attr:`data`, or if the number
+            of `values` does not fit.
         """
-        if channelname not in list(self._data.keys()):
-            self._data[channelname] = np.reshape(
-                values,
-                (
-                    int(self.parameters["PixelArea"][0]),
-                    int(self.parameters["PixelArea"][1]),
-                    int(self.parameters["PixelArea"][2] * self.parameters["Averaging"]),
-                ),
-            )
+        if channelname in self._data:
+            raise ValueError(f"Channel {channelname!r} already exists.")
+
+        if self._data:
+            values = np.reshape(values, np.shape(next(iter(self._data.values()))))
         else:
-            raise ValueError
+            values = Tools.reshape_ifg_data({channelname: values}, self._parameters)[
+                channelname
+            ]
+        self._data[channelname] = values
 
 
 INTERPOLATORS = {"spline": CubicSpline, "linear": interp1d}

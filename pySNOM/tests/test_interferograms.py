@@ -98,6 +98,23 @@ class test_Neaspectrum(unittest.TestCase):
         for name, values in data.items():
             np.testing.assert_array_equal(values, spectrum.data[name])
 
+    def test_add_channel(self):
+        for f in ("testifg_singlepoint.txt", "testifg_multipoints.txt"):
+            path = os.path.join(pySNOM.__path__[0], "datasets", f)
+            data, params = readers.NeaSpectralReader(path).read()
+            with self.subTest(f=f):
+                ifg = NeaInterferogram(data, params)
+                ifg.add_channel(data["O2A"], "new")
+                np.testing.assert_array_equal(ifg.data["new"], ifg.data["O2A"])
+                with self.assertRaisesRegex(ValueError, "new"):
+                    ifg.add_channel(data["O2A"], "new")
+                with self.assertRaises(ValueError):
+                    ifg.add_channel(data["O2A"][:-1], "short")
+
+                empty = NeaInterferogram({}, params)
+                empty.add_channel(data["O2A"], "O2A")
+                np.testing.assert_array_equal(empty.data["O2A"], ifg.data["O2A"])
+
     def test_parameters_are_kept(self):
         original = copy.deepcopy(self.ifg.parameters)
         for process in (
