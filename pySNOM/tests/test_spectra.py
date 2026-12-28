@@ -195,6 +195,45 @@ class test_Neaspectrum(unittest.TestCase):
 
         np.testing.assert_allclose(shifted, np.zeros_like(shifted), atol=1e-12)
 
+    def test_shift_phase_to_zero_unwrap(self):
+        wnaxis = np.linspace(800.0, 2400.0, 161)
+        peak = 0.3 * np.exp(-(((wnaxis - 1600.0) / 40.0) ** 2))
+
+        for change in (0.5, 1.5, -4.0, 60.0):
+            line = change * np.pi * (wnaxis - 1000.0) / 1200.0 + 0.7
+            phase = np.angle(np.exp(1j * (line + peak)))
+            for wn1, wn2 in ((1000.0, 2200.0), (2200.0, 1000.0)):
+                with self.subTest(change=change, wn1=wn1):
+                    shift = spectra.ShiftPhaseToZero(wn1, wn2, dounwrap=True)
+                    out = shift.transform(phase, wnaxis)
+                    np.testing.assert_allclose(out, peak, atol=1e-9)
+                    out = shift.transform(phase[::-1], wnaxis[::-1])
+                    np.testing.assert_allclose(out, peak[::-1], atol=1e-9)
+
+                    # by default, only changes smaller than pi are removed
+                    out = spectra.ShiftPhaseToZero(wn1, wn2).transform(phase, wnaxis)
+                    flat = np.allclose(out, peak, atol=1e-9)
+                    self.assertEqual(flat, abs(change) < 1)
+
+    def test_shift_phase_to_zero_unknown_values(self):
+        wnaxis = np.linspace(1000.0, 2000.0, 11)
+        for dounwrap, change in ((False, 0.5), (True, 4.0)):
+            for unknown in (0, 5, 10):  # also at the references
+                phase = change * np.pi * (wnaxis - 1000.0) / 1000.0
+                phase[unknown] = np.nan
+                out = spectra.ShiftPhaseToZero(1000.0, 2000.0, dounwrap).transform(
+                    phase, wnaxis
+                )
+                np.testing.assert_allclose(out, 0 * phase, atol=1e-12)
+
+    def test_shift_phase_to_zero_same_reference(self):
+        wnaxis = np.array([500.0, 700.0, 900.0])
+        for dounwrap in (False, True):
+            with self.assertRaisesRegex(ValueError, "two different"):
+                spectra.ShiftPhaseToZero(dounwrap=dounwrap).transform(
+                    np.zeros(3), wnaxis
+                )
+
     def test_rotate_phase_wavenumber_scaled_shift(self):
         wnaxis = np.array([500.0, 1000.0, 1500.0])
         spectrum = np.array([0.0, 0.0, 0.0])

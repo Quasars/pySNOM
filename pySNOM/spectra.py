@@ -573,11 +573,33 @@ class ShiftPhaseToZero(Transformation):
     """
     Calculates and applies the phase rotation needed to get a flat, levelled phase spectrum.
     Two reference frequencies have to be provided.
+
+    Parameters
+    ----------
+    wavenumber1 : float, optional
+        First reference wavenumber.
+    wavenumber2 : float, optional
+        Second reference wavenumber.
+    dounwrap : bool, optional
+        If ``True``, unwrap the phase between the references to find its slope.
+        This is needed if the phase changes by more than pi between them, but
+        can give a wrong slope for very noisy spectra. The phase has to change
+        by less than pi between neighbouring points.
+
+    Attributes
+    ----------
+    wn1 : float
+        First reference wavenumber.
+    wn2 : float
+        Second reference wavenumber.
+    dounwrap : bool
+        Whether to unwrap the phase between the references.
     """
 
-    def __init__(self, wavenumber1=1000.0, wavenumber2=2200.0):
+    def __init__(self, wavenumber1=1000.0, wavenumber2=2200.0, dounwrap=False):
         self.wn1 = wavenumber1
         self.wn2 = wavenumber2
+        self.dounwrap = dounwrap
 
     def transform(self, spectrum, wnaxis):
         """Level the phase of `spectrum` using the two configured reference points.
@@ -592,31 +614,35 @@ class ShiftPhaseToZero(Transformation):
         Returns
         -------
         array_like
-            The rotated phase spectrum (in radians), flat and equal to zero
-            at `wavenumber1` and `wavenumber2`.
+            The rotated phase spectrum in radians, wrapped to [-pi, pi]. It is
+            zero at the points closest to `wavenumber1` and `wavenumber2`. If
+            the phase is NaN there, the nearest known points between them are
+            used.
 
         Raises
         ------
         ValueError
-            If `spectrum` is complex.
+            If `spectrum` is complex, or if there are no two different
+            reference points with known phase.
         """
         _check_phase(spectrum)
-        spectrum = np.exp(spectrum * complex(1j))
 
         wn1idx = np.argmin(abs(wnaxis - self.wn1))
         wn2idx = np.argmin(abs(wnaxis - self.wn2))
+        start, stop = sorted((wn1idx, wn2idx))
 
-        theta1 = np.angle(spectrum[wn1idx])
-        wn1 = wnaxis[wn1idx]
-        spectrum = spectrum * np.exp(-theta1 * complex(1j))
+        # Only use known values between the references
+        phase, wn = spectrum[start : stop + 1], wnaxis[start : stop + 1]
+        known = np.isfinite(phase)
+        phase, wn = phase[known], wn[known]
+        if len(phase) < 2:
+            raise ValueError("ShiftPhaseToZero needs two different reference points.")
 
-        theta2 = np.angle(spectrum[wn2idx])
-        wn2 = wnaxis[wn2idx]
-
-        angles = (wnaxis - wn1) * theta2 / (wn2 - wn1)
-        spectrum = np.angle(spectrum * np.exp(-1 * angles * complex(1j)))
-
-        return spectrum
+        # Without the points in between, the change is the smallest possible one
+        phase = np.unwrap(phase if self.dounwrap else phase[[0, -1]])
+        slope = (phase[-1] - phase[0]) / (wn[-1] - wn[0])
+        baseline = phase[0] + slope * (wnaxis - wn[0])
+        return np.angle(np.exp((spectrum - baseline) * complex(1j)))
 
 
 class NormalizeSpectrum(Transformation):
