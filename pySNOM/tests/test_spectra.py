@@ -121,6 +121,39 @@ class test_Neaspectrum(unittest.TestCase):
         out = spectra.Scale(2.0, phase.datatype).transform(phase.data["O2P"])
         np.testing.assert_allclose(out, [2.0, 4.0 - 2 * np.pi, 6.0 - 2 * np.pi])
 
+    def test_spectral_length(self):
+        params = {"Scan": "Fourier Scan", "PixelArea": [2, 1, 2]}
+        point_params = {**params, "PixelArea": [1, 1, 2]}
+        values = np.arange(8.0)
+        # the axis can be different at each point
+        wn = np.array([0.0, 1.0, 2.0, 3.0, 0.0, 1.01, 2.02, 3.03])
+
+        s = spectra.NeaSpectrum({"O2A": values, "Wavenumber": wn}, params)
+        np.testing.assert_array_equal(s.data["O2A"], values.reshape(2, 1, 4))
+        np.testing.assert_array_equal(s.data["Wavenumber"], wn.reshape(2, 1, 4))
+
+        s = spectra.NeaSpectrum({"O2A": values, "Wavenumber": wn}, point_params)
+        self.assertEqual(s.data["O2A"].shape, (8,))
+
+        s = spectra.NeaSpectrum({"O2A": values, "Wavenumber": wn * np.nan}, params)
+        self.assertEqual(s.data["O2A"].shape, (2, 1, 4))
+
+        s = spectra.SingleChannelSpectrum({"O2A": values[:6]}, wn, parameters=params)
+        self.assertEqual(s.data["O2A"].shape, (2, 1, 3))
+
+    def test_spectral_length_invalid(self):
+        params = {"Scan": "Fourier Scan", "PixelArea": [2, 2, 2]}
+        values = np.arange(8.0)
+        # only two of the four points were measured
+        for counter in ("Depth", "Index", "Omega"):
+            data = {"O2A": values, counter: np.tile(np.arange(4), 2)}
+            with self.subTest(counter=counter), self.assertRaises(ValueError):
+                spectra.NeaSpectrum(data, params)
+        with self.assertRaises(ValueError):
+            spectra.NeaSpectrum({"O2A": values[:7]}, params)
+        with self.assertRaisesRegex(ValueError, "same number"):
+            spectra.NeaSpectrum({"O2A": values, "Wavenumber": values[:4]}, params)
+
     def test_multipointspectrum_object(self):
         f = "datasets/testspectrum_multipoint.txt"
         file_reader = readers.NeaSpectralReader(os.path.join(pySNOM.__path__[0], f))

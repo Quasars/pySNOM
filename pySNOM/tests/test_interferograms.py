@@ -15,6 +15,7 @@ from pySNOM.interferograms import (
     ProcessInterferogram,
     Tools,
 )
+from pySNOM.spectra import NeaSpectrum
 
 
 class test_Neaspectrum(unittest.TestCase):
@@ -324,6 +325,17 @@ class TestProcessAllPoints(unittest.TestCase):
         self.assertEqual(spectra.data["O2A"].shape, (points, 1, 2 * depth))
         spectra.add_channel(spectra.data["O2A"].ravel(), "new", zerofilling=2)
         self.assertEqual(spectra.filename, "map.txt")
+
+        # processed maps can be loaded again with any zero filling
+        for nzeros in (1, 2, 4):
+            processed = ProcessAllPoints(nzeros=nzeros).transform(
+                NeaInterferogram(dict(data), params)
+            )
+            loaded = NeaSpectrum(
+                {c: d.ravel() for c, d in processed.data.items()}, params
+            )
+            for name, values in processed.data.items():
+                np.testing.assert_array_equal(loaded.data[name], values)
 
         point_params = {**params, "PixelArea": [1, 1, depth]}
         for i in range(points):

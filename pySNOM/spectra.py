@@ -731,11 +731,10 @@ class Tools:
     def reshape_spectrum_data(data, params):
         """Reshape flat channel arrays into point/linescan/hyperscan layouts.
 
-        Compensates for the zero-filling NeaSpec applies to Fourier-scan
-        interferograms, and infers the spectral axis length from any
-        available axis channel (``"Depth"``, ``"Index"``, ``"Omega"``,
-        ``"Wavenumber"`` or ``"Wavelength"``), falling back to the pixel
-        area recorded in `params`.
+        The spectral axis length is the number of different values in the
+        first available counter channel (``"Depth"``, ``"Index"`` or
+        ``"Omega"``). Without them, the values are divided equally between
+        the points of the scan, so incomplete scans may not be noticed.
 
         Parameters
         ----------
@@ -743,9 +742,9 @@ class Tools:
             Dictionary mapping channel names to flat arrays of raw values.
             Reshaped in place.
         params : dict
-            Measurement parameter dictionary containing at least ``"Scan"``
-            and ``"PixelArea"`` entries. If it is empty or ``None``, the
-            channels are not reshaped.
+            Measurement parameter dictionary containing at least a
+            ``"PixelArea"`` entry. If it is empty or ``None``, the channels
+            are not reshaped.
 
         Returns
         -------
@@ -754,43 +753,30 @@ class Tools:
             ``(spectral_depth,)`` for point spectra, or
             ``(PixelArea[0], PixelArea[1], spectral_depth)`` for line/hyper
             scans.
+
+        Raises
+        ------
+        ValueError
+            If the channels have different numbers of values, or if they do
+            not fit the scan.
         """
         if not params:
             return data
 
-        # To compensate for the zero-filling that NeaSpec does
-        n = 1
-        if params["Scan"] == "Fourier Scan":
-            n = 2
+        rows, columns = params["PixelArea"][:2]
+        points = () if rows == 1 and columns == 1 else (rows, columns)
 
-        allchannels = list(data.keys())
-        if "Depth" in allchannels:
-            spectral_depth = len(np.unique(data["Depth"]))
-        elif "Index" in allchannels:
-            spectral_depth = len(np.unique(data["Index"]))
-        elif "Omega" in allchannels:
-            spectral_depth = len(np.unique(data["Omega"]))
-        elif "Wavenumber" in allchannels:
-            spectral_depth = len(np.unique(data["Wavenumber"]))
-        elif "Wavelength" in allchannels:
-            spectral_depth = len(np.unique(data["Wavelength"]))
-        else:
-            spectral_depth = params["PixelArea"][2] * n
+        # Counters reveal incomplete maps. Wavenumbers can not be counted, because
+        # they can differ between the points: then divide the values equally.
+        spectral_depth = -1
+        for counter in ("Depth", "Index", "Omega"):
+            if counter in data:
+                spectral_depth = len(np.unique(data[counter]))
+                break
+        if len({np.size(values) for values in data.values()}) > 1:
+            raise ValueError("Channels need to have the same number of values.")
 
-        for channel in allchannels:
-            # Point spectrum
-            if params["PixelArea"][1] == 1 and params["PixelArea"][0] == 1:
-                data[channel] = np.reshape(data[channel], (spectral_depth))
-
-            # Linescan and HyperScan
-            else:
-                data[channel] = np.reshape(
-                    data[channel],
-                    (
-                        params["PixelArea"][0],
-                        params["PixelArea"][1],
-                        spectral_depth,
-                    ),
-                )
+        for channel, values in data.items():
+            data[channel] = np.reshape(values, (*points, spectral_depth))
 
         return data
