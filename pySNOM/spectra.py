@@ -398,7 +398,8 @@ class LinearNormalize(Transformation):
     """Subtract (or divide by) a linear baseline defined by two reference points.
 
     The baseline is the line through `(wavenumber1, spectrum[wn1])` and
-    `(wavenumber2, spectrum[wn2])`.
+    `(wavenumber2, spectrum[wn2])`. Phase has to be continuous between the
+    references; use :class:`ShiftPhaseToZero` for wrapped phase.
 
     Parameters
     ----------
@@ -441,9 +442,17 @@ class LinearNormalize(Transformation):
             The baseline-corrected spectrum, divided by the baseline for
             :data:`DataTypes.Amplitude` data, otherwise with the baseline
             subtracted.
+
+        Raises
+        ------
+        ValueError
+            If the same point is the closest to both reference wavenumbers.
         """
         wn1idx = np.argmin(abs(wnaxis - self.wn1))
         wn2idx = np.argmin(abs(wnaxis - self.wn2))
+        if wn1idx == wn2idx:
+            raise ValueError("LinearNormalize needs two different reference points.")
+
         m = (spectrum[wn2idx] - spectrum[wn1idx]) / (wnaxis[wn2idx] - wnaxis[wn1idx])
         C = spectrum[wn1idx] - m * wnaxis[wn1idx]
 

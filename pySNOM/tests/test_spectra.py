@@ -300,6 +300,16 @@ class test_Neaspectrum(unittest.TestCase):
 
         np.testing.assert_allclose(normalized, np.ones_like(spectrum), atol=1e-12)
 
+    def test_linear_normalize_same_reference(self):
+        wnaxis = np.array([1000.0, 1500.0, 2000.0])
+        spectrum = np.array([1.0, 2.0, 4.0])
+        for datatype in (spectra.DataTypes.Phase, spectra.DataTypes.Amplitude):
+            for wavenumbers in ((0.0, 1000.0), (1500.0, 1510.0), (3000.0, 4000.0)):
+                with self.subTest(datatype=datatype, wavenumbers=wavenumbers):
+                    normalize = spectra.LinearNormalize(*wavenumbers, datatype)
+                    with self.assertRaisesRegex(ValueError, "two different"):
+                        normalize.transform(spectrum, wnaxis)
+
     def test_cut_transformation(self):
         spectrum = np.array([10.0, 20.0, 30.0, 40.0, 50.0])
         wnaxis = np.array([900.0, 1000.0, 1100.0, 1200.0, 1300.0])
