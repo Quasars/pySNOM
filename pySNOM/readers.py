@@ -7,7 +7,6 @@ filename and info-file helper functions used by the readers.
 """
 
 import gwyfile
-import gsffile
 import numpy as np
 import pandas as pd
 import os
@@ -95,6 +94,9 @@ class GsfReader(Reader):
         gwyfile.objects.GwyDataField
             Data field built from the GSF data and its real size/offset metadata.
         """
+        # Imported here because gsffile is not available for Python 3.9.
+        import gsffile
+
         data, metadata = gsffile.read_gsf(self.filename)
         channel = gwyfile.objects.GwyDataField(
             data,
@@ -276,7 +278,8 @@ class NeaSpectralReader(Reader):
 
         Parses the header via :class:`NeaHeaderReader` to determine the
         channel names and the number of rows to skip, then reads the
-        remaining tab-separated data.
+        remaining tab-separated data. Header-declared channel columns are
+        retained even when every value in a column is NaN.
 
         Returns
         -------
@@ -301,8 +304,9 @@ class NeaSpectralReader(Reader):
             names=channels,
             lineterminator="\n",
             low_memory=False,
-        ).dropna(axis=1, how="all")
+        )
 
+        # Preserve named channels even when all their values are NaN.
         cols_to_keep = [c for c in data.columns if c != ""]
         data = data[cols_to_keep]
 

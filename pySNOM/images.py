@@ -16,8 +16,21 @@ MeasurementModes = Enum(
     "MeasurementModes",
     ["None", "AFM", "PsHet", "WLI", "PTE", "TappingAFMIR", "ContactAFM"],
 )
-DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Topography"])
+# Data and channel types are shared with the spectra and interferograms modules: members
+# of separately defined enums are never equal, even if they have the same name.
+DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Topography", "Complex"])
 ChannelTypes = Enum("ChannelTypes", ["None", "Optical", "Mechanical"])
+
+
+def _lookup(options, name, description):
+    """Return the option called `name` from a dictionary, or raise a ValueError."""
+    try:
+        return options[name]
+    except KeyError:
+        names = ", ".join(options)
+        raise ValueError(
+            f"{name!r} is not a {description}, use one of: {names}."
+        ) from None
 
 
 # Full measurement data containing all the measurement channels
@@ -35,11 +48,7 @@ class Measurement:
 
     @mode.setter
     def mode(self, value: str):
-        try:
-            self._mode = MeasurementModes[value]
-        except ValueError:
-            self._mode = MeasurementModes["AFM"]
-            raise ValueError(value + "is not a measurement mode!")
+        self._mode = _lookup(MeasurementModes.__members__, value, "measurement mode")
 
     @property
     def data(self):
@@ -56,7 +65,7 @@ class Measurement:
         self._info = info
         if not info == None:
             m = self._info["Scan"]
-            self.mode = Defaults().image_mode_defs[m]
+            self.mode = _lookup(Defaults().image_mode_defs, m, "known image scan")
 
     # METHODS --------------------------------------------------------------------------------------
     def extract_channel(self, channelname: str):
@@ -70,8 +79,8 @@ class Measurement:
         singleimage = GwyImage(
             channeldata,
             filename=self.filename,
-            mode=self.mode,
-            channel=channelname,
+            mode=self.mode.name,
+            channelname=channelname,
             info=self.info,
         )
 
@@ -86,15 +95,17 @@ class Image(Measurement):
         filename=None,
         mode="AFM",
         channelname="Z raw",
-        order=0,
-        datatype=DataTypes["Topography"],
+        order=None,
+        datatype=None,
         info=None,
     ):
         super().__init__(data, filename, info=info, mode=mode)
         # Describing channel and datatype
-        self.channel = channelname  # Full channel name
-        self.order = int(order)  # Order, nth
-        self.datatype = datatype  # Amplitude, Phase, Topography - Enum DataTypes
+        self.channel = channelname  # Full channel name, also sets the order and datatype
+        if order is not None:
+            self.order = int(order)  # Order, nth
+        if datatype is not None:
+            self.datatype = datatype  # Amplitude, Phase, Topography - Enum DataTypes
 
         self.data = data
         self.xoff = 0
@@ -121,8 +132,8 @@ class Image(Measurement):
 
     @channel.setter
     def channel(self, value):
-        self._channel = value
         self.channeltype, self.order, self.datatype = type_from_channelname(value)
+        self._channel = value
 
 
 class GwyImage(Image):
@@ -132,8 +143,8 @@ class GwyImage(Image):
         filename=None,
         mode="AFM",
         channelname="Z raw",
-        order=0,
-        datatype=DataTypes["Topography"],
+        order=None,
+        datatype=None,
         info=None,
     ):
         super().__init__(
@@ -160,7 +171,7 @@ class GwyImage(Image):
 
     @data.setter
     def data(self, value):
-        self._data = value.data
+        self._data = np.asarray(value.data if hasattr(value, "data") else value)
         self.xres, self.yres = np.shape(self._data)
         if self._data is None:
             raise ValueError(
@@ -169,10 +180,16 @@ class GwyImage(Image):
 
 
 def type_from_channelname(channelname):
-    channel_strings = ["M(.?)A", "M(.?)P", "O(.?)A", "O(.?)P", "Z C", "Z raw"]
+    channel_strings = [r"M\dA", r"M\dP", r"O\dA", r"O\dP", "Z C", "Z raw"]
+    channel_name = None
     for pattern in channel_strings:
         if re.search(pattern, channelname) is not None:
             channel_name = re.search(pattern, channelname)[0]
+    if channel_name is None:
+        raise ValueError(
+            f"The type of channel {channelname!r} is not known: its name needs to "
+            "contain, for example, O2A, M1P, Z C or Z raw."
+        )
 
     if channel_name[0] == "O":
         channeltype = ChannelTypes["Optical"]
@@ -289,15 +306,14 @@ class SimpleNormalize(MaskedTransformation):
         if mask is not None:
             data = mask * data
 
-        match self.method:
-            case "median":
-                norm = np.nanmedian(data)
-            case "mean":
-                norm = np.nanmean(data)
-            case "manual":
-                norm = self.value
-            case "min":
-                norm = np.nanmin(data)
+        if self.method == "median":
+            norm = np.nanmedian(data)
+        elif self.method == "mean":
+            norm = np.nanmean(data)
+        elif self.method == "manual":
+            norm = self.value
+        elif self.method == "min":
+            norm = np.nanmin(data)
 
         return norm
 
@@ -480,15 +496,14 @@ class RemoveSpikes(Transformation):
             spike_mask = mask_from_datacondition(norm_data < self.threshold)
     
         # Use previously defined fill_region to fill spikes
-        match self.method:
-            case "laplace":
-                data = LaplaceFillIn(np.isnan(spike_mask)).transform(data)
-            case "median":
-                data = ValueFillIn(spike_mask,np.nanmedian(data)).transform(data)
-            case "manual":
-                data = ValueFillIn(spike_mask,self.value).transform(data)
-            case _:
-                data = spike_mask*data
+        if self.method == "laplace":
+            data = LaplaceFillIn(np.isnan(spike_mask)).transform(data)
+        elif self.method == "median":
+            data = ValueFillIn(spike_mask,np.nanmedian(data)).transform(data)
+        elif self.method == "manual":
+            data = ValueFillIn(spike_mask,self.value).transform(data)
+        else:
+            data = spike_mask*data
 
         return data
 

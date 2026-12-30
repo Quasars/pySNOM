@@ -10,14 +10,12 @@ import numpy as np
 import copy
 from enum import Enum
 from scipy import signal
-from scipy.fft import fft, fftshift
+from scipy.fft import fft
 from scipy.interpolate import CubicSpline, interp1d
-from pySNOM.spectra import NeaSpectrum, SingleChannelSpectrum
-import re
+from pySNOM.images import ChannelTypes, DataTypes  # noqa: F401 (part of this module)
+from pySNOM.spectra import NeaSpectrum
 
 MeasurementModes = Enum("MeasurementModes", ["None", "nanoFTIR"])
-DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Topography"])
-ChannelTypes = Enum("ChannelTypes", ["None", "Optical", "Mechanical"])
 ScanTypes = Enum("ScanTypes", ["Point", "LineScan", "HyperScan"])
 
 
@@ -30,7 +28,9 @@ class NeaInterferogram(NeaSpectrum):
     data : dict
         Dictionary mapping channel names to raw interferogram arrays. For
         line scans and hyperscans, arrays are reshaped to
-        ``(PixelArea[0], PixelArea[1], PixelArea[2] * Averaging)``.
+        ``(PixelArea[0], PixelArea[1], PixelArea[2] * Averaging)``. The
+        dictionary itself is copied and does not change, but the arrays can
+        share memory with the original ones.
     parameters : dict
         Measurement parameter dictionary containing at least ``"PixelArea"``
         and ``"Averaging"`` entries.
@@ -57,14 +57,6 @@ class NeaInterferogram(NeaSpectrum):
         Measurement parameter dictionary.
     """
 
-    def __init__(
-        self, data, parameters, scantype="Point", filename=None, mode="nanoFTIR"
-    ):
-        super().__init__(
-            data, parameters, scantype=scantype, filename=filename, mode=mode
-        )
-        self.data = data
-
     @property
     def data(self):
         """Dictionary containing the measurement channels."""
@@ -73,35 +65,53 @@ class NeaInterferogram(NeaSpectrum):
     @data.setter
     def data(self, value):
         """Data setter to reshape properly"""
-        self._data = Tools.reshape_ifg_data(value, self._parameters)
+        # copy the dictionary, so that the original one does not change
+        self._data = Tools.reshape_ifg_data(dict(value), self._parameters)
 
     def add_channel(self, values, channelname):
-        """Add a channel and reshape it to the interferogram layout.
+        """Add a channel and reshape it to the shape of the other channels.
 
         Parameters
         ----------
         values : array_like
-            Flat channel values with a length matching the measurement
-            dimensions.
+            Channel values, as many as in the other channels.
         channelname : str
             Name under which to store the channel.
 
         Raises
         ------
         ValueError
-            If `channelname` already exists in :attr:`data`.
+            If `channelname` already exists in :attr:`data`, or if the number
+            of `values` does not fit.
         """
-        if channelname not in list(self._data.keys()):
-            self._data[channelname] = np.reshape(
-                values,
-                (
-                    int(self.parameters["PixelArea"][0]),
-                    int(self.parameters["PixelArea"][1]),
-                    int(self.parameters["PixelArea"][2] * self.parameters["Averaging"]),
-                ),
-            )
+        if channelname in self._data:
+            raise ValueError(f"Channel {channelname!r} already exists.")
+
+        if self._data:
+            values = np.reshape(values, np.shape(next(iter(self._data.values()))))
         else:
-            raise ValueError
+            values = Tools.reshape_ifg_data({channelname: values}, self._parameters)[
+                channelname
+            ]
+        self._data[channelname] = values
+
+
+INTERPOLATORS = {"spline": CubicSpline, "linear": interp1d}
+
+# Calculate the interferogram to process from amplitude and phase
+COMPONENTS = {
+    "abs": lambda amp, phi: np.abs(amp * np.exp(1j * phi)),
+    "real": lambda amp, phi: np.real(amp * np.exp(1j * phi)),
+    "imag": lambda amp, phi: np.imag(amp * np.exp(1j * phi)),
+    "complex": lambda amp, phi: amp * np.exp(1j * phi),
+    "simple": lambda amp, phi: amp,
+}
+
+
+def _get_option(options, name):
+    if name not in options:
+        raise ValueError(f"Unknown method {name!r}, use one of: {', '.join(options)}.")
+    return options[name]
 
 
 # TRANSFORMATIONS ------------------------------------------------------------------------------------------------------------------
@@ -137,7 +147,7 @@ class ProcessInterferogram(Transformation):
         Zero-filling factor applied to the interferogram length.
     wlpidx : int, optional
         Index of the white-light position. If omitted, use the largest
-        absolute interferogram value.
+        absolute value of each interferogram.
     """
 
     def __init__(self, apod=True, windowtype="blackmanharris", nzeros=4, wlpidx=None):
@@ -162,29 +172,28 @@ class ProcessInterferogram(Transformation):
             Positive-frequency complex spectrum after centering and FFT.
         ndarray
             Wavenumber axis corresponding to the returned spectrum, in
-            inverse centimetres.
+            inverse centimetres. It starts at zero.
         """
         # Find the location index of the WLP
-        if self.wlpidx is None:
-            self.wlpidx = np.argmax(np.abs(ifg))
+        wlpidx = self.wlpidx
+        if wlpidx is None:
+            wlpidx = np.argmax(np.abs(ifg))
         # Create apodization window
         if self.apod:
             w = Tools.asymmetric_window(
-                npoints=len(ifg), centerindex=self.wlpidx, windowtype=self.windowtype
+                npoints=len(ifg), centerindex=wlpidx, windowtype=self.windowtype
             )
         else:
             w = np.ones(np.shape(ifg))
         ifg = ifg - np.mean(ifg)
-        # Calculate FFT
-        complex_spectrum = fftshift(fft(ifg * w, self.nzeros * len(ifg)))
+        # Calculate FFT, only with zero and positive frequencies
+        npoints = self.nzeros * len(ifg)
+        complex_spectrum = fft(ifg * w, npoints)[: npoints - npoints // 2]
         # Calculate frequency axis
-        stepsizes = np.median(np.diff(maxis * 1e6))
-        Fs = 1 / np.mean(stepsizes)
-        faxis = (Fs / 2) * np.linspace(-1, 1, len(complex_spectrum)) * 10000 / 2
-        return (
-            complex_spectrum[int(len(faxis) / 2) :],
-            faxis[int(len(faxis) / 2) :],
-        )
+        stepsize = np.median(np.diff(maxis * 1e6))
+        # the optical path difference is twice the mirror displacement
+        faxis = np.arange(len(complex_spectrum)) / (npoints * stepsize) * 10000 / 2
+        return complex_spectrum, faxis
 
 
 class InterpolateInterferogram(Transformation):
@@ -201,6 +210,19 @@ class InterpolateInterferogram(Transformation):
     def __init__(self, method="spline"):
         self.method = method
 
+    def _interpolate(self, maxis, ifg, newmaxis):
+        """Interpolate a single run, which can have unknown values and positions in any
+        order."""
+        interpolator = _get_option(INTERPOLATORS, self.method)
+        valid = np.isfinite(maxis) & np.isfinite(ifg)
+        maxis, indices = np.unique(maxis[valid], return_index=True)  # also sorts
+        if len(maxis) < 2:
+            return np.full(len(newmaxis), np.nan)
+        # Runs can be shorter than the common axis: hold their first or last value
+        # there, because extrapolated splines diverge
+        newmaxis = np.clip(newmaxis, maxis[0], maxis[-1])
+        return interpolator(maxis, ifg[valid][indices])(newmaxis)
+
     def transform(self, ifg, maxis):
         """Interpolate one or more interferograms.
 
@@ -216,56 +238,57 @@ class InterpolateInterferogram(Transformation):
         -------
         tuple of ndarray
             Interpolated interferograms and their uniform mirror-position
-            axis. Inputs with unsupported dimensionality are returned
-            unchanged.
+            axis. Where a row of a 2-D array does not reach the ends of the
+            common axis, its first or last value is used. Inputs with
+            unsupported dimensionality are returned unchanged.
+
+        Raises
+        ------
+        ValueError
+            If the interpolation method is not known.
+
+        Notes
+        -----
+        The mirror positions can be in any order; the returned axis is increasing.
+        Values that are NaN, or have an unknown position, are ignored and
+        interpolated from their neighbours. Interferograms with less than two known
+        values are NaN.
         """
-        # if np.iscomplex(ifg).any():
-        newifg = np.zeros(np.shape(ifg)) * complex(1j)
-        # else:
-        # newifg = np.zeros(np.shape(ifg))
-
-        newmaxis = np.zeros(np.shape(maxis))
-
-        match self.method:
-            case "spline":
-                interp_object = CubicSpline
-            case "linear":
-                interp_object = interp1d
-
-        # in case of processing multiple interferograms in a 2d array we have to take the median
-        # sometimes the point locations has large jumps at the beginning (neaspec machine artifact)
-        startM = np.min(np.nanmedian(maxis, axis=0))
-        stopM = np.max(np.nanmedian(maxis, axis=0))
-
-        if ifg.ndim == 1:
-            newcoords = np.linspace(startM, stopM, num=len(maxis))
-            if np.iscomplex(ifg).any():
-                interpR = interp_object(maxis, np.real(ifg))
-                interpI = interp_object(maxis, np.imag(ifg))
-                newifgR = interpR(newcoords)
-                newifgI = interpI(newcoords)
-                newifg = newifgR + newifgI * complex(1j)
-            else:
-                interpifg = interp_object(maxis, ifg)
-                newifg = interpifg(newcoords)
-            return newifg, newcoords
-        elif ifg.ndim == 2:
-            newcoords = np.linspace(startM, stopM, num=np.shape(maxis)[1])
-            for i in range(np.shape(ifg)[0]):
-                if np.iscomplex(ifg[i][:]).any():
-                    interpR = interp_object(maxis[i][:], np.real(ifg[i][:]))
-                    interpI = interp_object(maxis[i][:], np.imag(ifg[i][:]))
-                    newifgR = interpR(newcoords)
-                    newifgI = interpI(newcoords)
-                    newifg[i][:] = newifgR + newifgI * complex(1j)
-                    newmaxis[i][:] = newcoords
-                else:
-                    interpifg = interp_object(maxis[i][:], ifg[i][:])
-                    newifg[i][:] = interpifg(newcoords)
-                    newmaxis[i][:] = newcoords
-            return newifg, newmaxis
-        else:
+        if ifg.ndim not in (1, 2):
             return ifg, maxis
+
+        # a single interferogram is handled as an array with one row
+        runs, positions = np.atleast_2d(ifg), np.atleast_2d(maxis)
+
+        # sometimes the point locations have large jumps at the beginning (neaspec
+        # machine artifact), so the common axis is based on the median of the runs,
+        # which can be measured in different directions
+        median = np.nanmedian(np.sort(positions, axis=1), axis=0)
+        newmaxis = np.linspace(np.nanmin(median), np.nanmax(median), num=len(median))
+
+        newifg = np.array(
+            [self._interpolate(x, y, newmaxis) for x, y in zip(positions, runs)]
+        )
+        newmaxis = np.tile(newmaxis, (len(runs), 1))
+        return newifg.reshape(ifg.shape), newmaxis.reshape(ifg.shape)
+
+
+def _optical_orders(data):
+    """Return demodulation orders that have both amplitude and phase."""
+    orders = []
+    for order in range(10):
+        available = [f"O{order}{part}" in data for part in "AP"]
+        if all(available):
+            orders.append(order)
+        elif any(available):
+            print(f"Skipped processing for order: {order}, since A or P is missing!")
+    return orders
+
+
+def _point_spectrum(data, neaifg):
+    """Create a spectrum of a single point with the parameters of its interferogram."""
+    parameters = copy.deepcopy(neaifg.parameters)
+    return NeaSpectrum(data, parameters, filename=neaifg.filename)
 
 
 class ProcessSingleChannel(Transformation):
@@ -324,87 +347,41 @@ class ProcessSingleChannel(Transformation):
             wavenumber)``. Otherwise return the processed data as a
             :class:`pySNOM.spectra.NeaSpectrum`.
         """
-        # Calculate the interferogram to process based on the given method
-
-        channelA = f"O{self.order}A"
-        channelP = f"O{self.order}P"
-
-        ifgA = np.reshape(
-            neaifg.data[channelA],
-            (neaifg.parameters["Averaging"], neaifg.parameters["PixelArea"][2]),
-        )
-        ifgP = np.reshape(
-            neaifg.data[channelP],
-            (neaifg.parameters["Averaging"], neaifg.parameters["PixelArea"][2]),
-        )
-        Maxis = np.reshape(
-            neaifg.data["M"],
-            (neaifg.parameters["Averaging"], neaifg.parameters["PixelArea"][2]),
+        channelA, channelP = f"O{self.order}A", f"O{self.order}P"
+        shape = (neaifg.parameters["Averaging"], neaifg.parameters["PixelArea"][2])
+        ifgA, ifgP, maxis = (
+            np.reshape(neaifg.data[name], shape) for name in (channelA, channelP, "M")
         )
 
-        match self.method:
-            case "abs":
-                IFG = np.abs(ifgA * np.exp(ifgP * complex(1j)))
-            case "real":
-                IFG = np.real(ifgA * np.exp(ifgP * complex(1j)))
-            case "imag":
-                IFG = np.imag(ifgA * np.exp(ifgP * complex(1j)))
-            case "complex":
-                IFG = ifgA * np.exp(ifgP * complex(1j))
-            case "simple":
-                IFG = ifgA
-
-        #  Interpolate
-        IFG, Maxis = InterpolateInterferogram(method=self.interpmethod).transform(
-            IFG, Maxis
+        ifg = _get_option(COMPONENTS, self.method)(ifgA, ifgP)
+        ifg, maxis = InterpolateInterferogram(method=self.interpmethod).transform(
+            ifg, maxis
         )
 
-        # PROCESS IFGs
-        # Check if it is multiple interferograms or just a single one
-        if len(np.shape(IFG)) == 1:
-            complex_spectrum, f = ProcessInterferogram(
-                apod=self.apod, windowtype=self.windowtype, nzeros=self.nzeros
-            ).transform(IFG, Maxis)
-            amp = np.abs(complex_spectrum)
-            phi = np.angle(complex_spectrum)
-        else:
-            # Allocate variables
-            spectraAll = complex(1j) * np.zeros(
-                (np.shape(IFG)[0], int(self.nzeros * np.shape(IFG)[1] / 2))
-            )
-            fAll = np.zeros(np.shape(spectraAll))
-            # Go trough all
-            for i in range(np.shape(IFG)[0]):
-                spectraAll[i, :], fAll[i, :] = ProcessInterferogram(
+        # Ignore runs without values, except if there are no others
+        valid = ~np.isnan(ifg).any(axis=1)
+        if valid.any():
+            ifg, maxis = ifg[valid], maxis[valid]
+
+        # Process the runs separately and average their complex spectra
+        spectra, wavenumbers = zip(
+            *(
+                ProcessInterferogram(
                     apod=self.apod, windowtype=self.windowtype, nzeros=self.nzeros
-                ).transform(IFG[i, :], Maxis[i, :])
-            # Average the complex spectra
-            complex_spectrum = np.mean(spectraAll, axis=0)
-            # Extract amplitude and phase from the averaged complex spectrum
-            amp = np.abs(complex_spectrum)
-            phi = np.angle(complex_spectrum)
-            f = np.mean(fAll, axis=0)
+                ).transform(run, run_maxis)
+                for run, run_maxis in zip(ifg, maxis)
+            )
+        )
+        spectrum = np.mean(spectra, axis=0)
+        amp, phi, f = np.abs(spectrum), np.angle(spectrum), np.mean(wavenumbers, axis=0)
 
         if self.simpleoutput:
             return amp, phi, f
-        else:
-            spectrum_data = {}
-            spectrum_parameters = copy.deepcopy(neaifg.parameters)
-            spectrum_parameters["ScanArea"] = [
-                neaifg.parameters["ScanArea"][0],
-                neaifg.parameters["ScanArea"][1],
-                len(amp),
-            ]
-            spectrum_data[channelA] = amp
-            spectrum_data[channelP] = phi
-            spectrum_data["Wavenumber"] = f
-            spectrum = NeaSpectrum(spectrum_data, spectrum_parameters)
-
-            return spectrum
+        return _point_spectrum({channelA: amp, channelP: phi, "Wavenumber": f}, neaifg)
 
 
 class ProcessMultiChannels(Transformation):
-    """Process optical channels for demodulation orders zero through five.
+    """Process optical channels of all available demodulation orders.
 
     Parameters
     ----------
@@ -419,7 +396,7 @@ class ProcessMultiChannels(Transformation):
     interpmethod : {"spline", "linear"}, optional
         Method used to make the mirror-position grid uniform.
     simpleoutput : bool, optional
-        Intended to select array output; when false, return a
+        If true, return a dictionary of arrays instead of a
         :class:`NeaSpectrum`.
     """
 
@@ -440,7 +417,9 @@ class ProcessMultiChannels(Transformation):
         self.simpleoutput = simpleoutput
 
     def transform(self, neaifg):
-        """Process all supported optical channels in `neaifg`.
+        """Process all optical channels in `neaifg`.
+
+        Orders without amplitude or phase are skipped.
 
         Parameters
         ----------
@@ -449,17 +428,11 @@ class ProcessMultiChannels(Transformation):
 
         Returns
         -------
-        NeaSpectrum
-            Spectrum containing amplitude and phase channels and a
-            ``"Wavenumber"`` axis.
+        NeaSpectrum or dict
+            Amplitude and phase channels and a ``"Wavenumber"`` axis.
         """
-        spectrum_data = {}
-        spectrum_parameters = copy.deepcopy(neaifg.parameters)
-
-        for order in range(6):
-            channelA = f"O{order}A"
-            channelP = f"O{order}P"
-
+        data = {}
+        for order in _optical_orders(neaifg.data):
             amp, phi, f = ProcessSingleChannel(
                 order,
                 method=self.method,
@@ -469,21 +442,13 @@ class ProcessMultiChannels(Transformation):
                 interpmethod=self.interpmethod,
                 simpleoutput=True,
             ).transform(neaifg)
-
-            spectrum_data[channelA] = amp
-            spectrum_data[channelP] = phi
-            spectrum_data["Wavenumber"] = f
+            data[f"O{order}A"] = amp
+            data[f"O{order}P"] = phi
+            data["Wavenumber"] = f
 
         if self.simpleoutput:
-            spectrum_data
-        else:
-            spectrum_parameters["ScanArea"] = [
-                neaifg.parameters["ScanArea"][0],
-                neaifg.parameters["ScanArea"][1],
-                len(amp),
-            ]
-            spectrum = NeaSpectrum(spectrum_data, spectrum_parameters)
-            return spectrum
+            return data
+        return _point_spectrum(data, neaifg)
 
 
 class ProcessAllPoints(Transformation):
@@ -529,89 +494,45 @@ class ProcessAllPoints(Transformation):
         -------
         NeaSpectrum
             Spectrum data with spatial dimensions preserved and processed
-            amplitude, phase, and wavenumber channels.
+            amplitude, phase, and wavenumber channels. The parameters are the
+            same as of the interferogram: ``PixelArea[2]`` is the number of
+            points in a single interferogram, also in spectra saved by neaspec.
         """
-        if (
-            neaifg.parameters["PixelArea"][0] == 1
-            and neaifg.parameters["PixelArea"][1] == 1
-        ):
-            spectra = ProcessMultiChannels(
-                method=self.method,
-                windowtype=self.windowtype,
-                nzeros=self.nzeros,
-                apod=self.apod,
-                interpmethod=self.interpmethod,
-                simpleoutput=False,
-            ).transform(neaifg)
-        else:
-            pixel_area = [
-                neaifg.parameters["PixelArea"][0],
-                neaifg.parameters["PixelArea"][1],
-                int(self.nzeros * neaifg.parameters["PixelArea"][2] / 2),
-            ]
+        rows, columns, depth = neaifg.parameters["PixelArea"]
+        single_point = rows == 1 and columns == 1
+        process = ProcessMultiChannels(
+            method=self.method,
+            apod=self.apod,
+            windowtype=self.windowtype,
+            nzeros=self.nzeros,
+            interpmethod=self.interpmethod,
+            simpleoutput=not single_point,
+        )
+        if single_point:
+            return process.transform(neaifg)
 
-            ampFullData = np.zeros((pixel_area[0], pixel_area[1], pixel_area[2]))
-            phiFullData = np.zeros(np.shape(ampFullData))
-            fFullData = np.zeros(np.shape(ampFullData))
+        orders = _optical_orders(neaifg.data)
+        channels = ["M"] + [f"O{order}{part}" for order in orders for part in "AP"]
+        point_params = {
+            "Scan": "Fourier Scan",
+            "PixelArea": [1, 1, depth],
+            "Averaging": neaifg.parameters["Averaging"],
+        }
+        points = [
+            process.transform(
+                NeaInterferogram(
+                    {name: neaifg.data[name][i, k] for name in channels}, point_params
+                )
+            )
+            for i, k in np.ndindex(rows, columns)
+        ]
 
-            pointifg_data = dict()
-            pointifg_params = dict()
-            pointifg_params["PixelArea"] = [1, 1, neaifg.parameters["PixelArea"][2]]
-            pointifg_params["Scan"] = "Fourier Scan"
-            pointifg_params["Averaging"] = neaifg.parameters["Averaging"]
-
-            spectra_params = dict()
-            spectra_params["Scan"] = "Fourier Scan"
-            spectra_params["PixelArea"] = pixel_area
-            spectra = NeaSpectrum({}, spectra_params, scantype=neaifg.scantype)
-
-            allchannels = list(neaifg.data.keys())
-            optical_channels = [
-                name
-                for name in allchannels
-                if re.match("O(.?)A", name) or re.match("O(.?)P", name)
-            ]
-            orders = [int(n) for c in optical_channels for n in re.findall(r"\d", c)]
-            orders = np.unique(np.asarray(orders))
-
-            for order in orders:
-                channelA = f"O{order}A"
-                channelP = f"O{order}P"
-
-                if channelA not in list(neaifg.data.keys()) or channelP not in list(
-                    neaifg.data.keys()
-                ):
-                    print(
-                        f"Skipped processing for order: {order}, since A or P is missing!"
-                    )
-                    continue
-                else:
-                    for i in range(pixel_area[0]):
-                        for k in range(pixel_area[1]):
-                            pointifg_data[channelA] = neaifg.data[channelA][i, k, :]
-                            pointifg_data[channelP] = neaifg.data[channelP][i, k, :]
-                            pointifg_data["M"] = neaifg.data["M"][i, k, :]
-                            pointifg = NeaInterferogram(pointifg_data, pointifg_params)
-                            (
-                                ampFullData[i, k, :],
-                                phiFullData[i, k, :],
-                                fFullData[i, k, :],
-                            ) = ProcessSingleChannel(
-                                order,
-                                method=self.method,
-                                apod=self.apod,
-                                windowtype=self.windowtype,
-                                nzeros=self.nzeros,
-                                interpmethod=self.interpmethod,
-                                simpleoutput=True,
-                            ).transform(
-                                pointifg
-                            )
-
-                    spectra.data[channelA] = ampFullData
-                    spectra.data[channelP] = phiFullData
-                    spectra.data["Wavenumber"] = fFullData
-
+        spectra = NeaSpectrum(
+            {}, copy.deepcopy(neaifg.parameters), filename=neaifg.filename
+        )
+        for name in points[0]:
+            values = np.array([point[name] for point in points])
+            spectra.data[name] = values.reshape(rows, columns, -1)
         return spectra
 
 
@@ -694,7 +615,7 @@ class Tools:
             Window with `npoints` samples.
         """
         if centerindex is None:
-            centerindex = int(len(windowPart2) / 2)
+            centerindex = npoints // 2
 
         # Calculate the length of the two sides
         length1 = (centerindex) * 2
@@ -708,10 +629,7 @@ class Tools:
 
         # Construct the asymetric window from the two sides
         asymWindow1 = windowPart1[0 : int(len(windowPart1) / 2)]
-        if npoints % 2 == 0:
-            asymWindow2 = windowPart2[int(len(windowPart2) / 2) : int(len(windowPart2))]
-        else:
-            asymWindow2 = windowPart2[int(len(windowPart2) / 2) : int(len(windowPart2))]
+        asymWindow2 = windowPart2[int(len(windowPart2) / 2) :]
 
         return np.concatenate((asymWindow1, asymWindow2))
 

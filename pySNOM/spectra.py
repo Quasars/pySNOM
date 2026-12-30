@@ -9,17 +9,18 @@ steps (cutting, scaling, normalizing, phase rotation and levelling), and the
 
 import numpy as np
 from enum import Enum
-from pySNOM.images import type_from_channelname
+from pySNOM.images import (
+    ChannelTypes,
+    DataTypes,
+    _lookup,
+    type_from_channelname,
+)
 from pySNOM.defaults import Defaults
 
 #: Supported spectral measurement modes.
 MeasurementModes = Enum(
     "MeasurementModes", ["None", "nanoFTIR", "PsHet", "PTE", "nanoRaman"]
 )
-#: Kinds of data a spectral channel can hold.
-DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Complex", "Topography"])
-#: Whether a channel is an optical or mechanical measurement channel.
-ChannelTypes = Enum("ChannelTypes", ["None", "Optical", "Mechanical"])
 #: Supported spectral scan geometries.
 ScanTypes = Enum("ScanTypes", ["Point", "LineScan", "HyperScan"])
 ScanTypes = Enum("ScanTypes", ["Point", "LineScan", "HyperScan"])
@@ -32,8 +33,9 @@ class NeaSpectrum:
     ----------
     data : dict
         Dictionary mapping channel names to their raw spectral data arrays.
-        The arrays are reshaped in-place (see :meth:`Tools.reshape_spectrum_data`)
-        according to `parameters`.
+        The arrays are reshaped (see :meth:`Tools.reshape_spectrum_data`)
+        according to `parameters`. The dictionary itself is copied and does not
+        change, but the arrays can share memory with the original ones.
     parameters : dict
         Measurement parameter dictionary as read from the info file (e.g.
         containing ``"PixelArea"`` and ``"Scan"`` entries). When provided and
@@ -78,47 +80,32 @@ class NeaSpectrum:
     ):
         self.filename = filename  # Full path with name
         self._parameters = parameters
-        self.data = data
 
-        # set measurement mode
-        try:
-            self._mode = MeasurementModes[mode]
-        except ValueError:
-            self._mode = MeasurementModes["nanoFTIR"]
-            raise ValueError(mode + "is not a measurement mode!")
-
-        try:
-            self._scantype = ScanTypes[scantype]
-        except ValueError:
-            self._scantype = ScanTypes["Point"]
-            raise ValueError(scantype + "is not a measurement mode!")
-
+        # set measurement mode and scan type
         if parameters:
+            missing = [name for name in ("Scan", "PixelArea") if name not in parameters]
+            if missing:
+                raise ValueError(f"Missing from the parameters: {', '.join(missing)}.")
+
+            mode = _lookup(
+                Defaults().spectral_mode_defs, parameters["Scan"], "known spectral scan"
+            )
             try:
-                if parameters["PixelArea"][1] == 1 and parameters["PixelArea"][0] == 1:
-                    self._scantype = ScanTypes["Point"]
-                elif parameters["PixelArea"][1] == 1 or parameters["PixelArea"][0] == 1:
-                    self._scantype = ScanTypes["LineScan"]
-                else:
-                    self._scantype = ScanTypes["HyperScan"]
-                self._mode = MeasurementModes[
-                    Defaults().spectral_mode_defs[parameters["Scan"]]
-                ]
-            except:
-                raise ValueError("Parameters dictionary is not valid!")
-        else:
-            # set measurement mode
-            try:
-                self._mode = MeasurementModes[mode]
-            except ValueError:
-                self._mode = MeasurementModes["nanoFTIR"]
-                raise ValueError(mode + "is not a measurement mode!")
-            # set scan type
-            try:
-                self._scantype = ScanTypes[scantype]
-            except ValueError:
-                self._scantype = ScanTypes["Point"]
-                raise ValueError(scantype + "is not a measurement mode!")
+                rows, columns = parameters["PixelArea"][:2]
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"PixelArea is not valid: {parameters['PixelArea']!r}."
+                ) from None
+            if rows == 1 and columns == 1:
+                scantype = "Point"
+            elif rows == 1 or columns == 1:
+                scantype = "LineScan"
+            else:
+                scantype = "HyperScan"
+        self._mode = _lookup(MeasurementModes.__members__, mode, "measurement mode")
+        self._scantype = _lookup(ScanTypes.__members__, scantype, "scan type")
+
+        self.data = data  # reshaped with the parameters
 
     @property
     def data(self):
@@ -128,7 +115,8 @@ class NeaSpectrum:
     @data.setter
     def data(self, value):
         """Data setter to reshape properly"""
-        self._data = Tools.reshape_spectrum_data(value, self._parameters)
+        # copy the dictionary, so that the original one does not change
+        self._data = Tools.reshape_spectrum_data(dict(value), self._parameters)
 
     @property
     def mode(self):
@@ -145,42 +133,39 @@ class NeaSpectrum:
         """Property - scantype (ScanType Enum name)"""
         return self._parameters
 
-    def add_channel(self, values, channelname, zerofilling=1):
+    def add_channel(self, values, channelname, zerofilling=None):
         """Add a new channel to the data dictionary.
 
-        The flat `values` array is reshaped to match the pixel area recorded
-        in :attr:`parameters`, taking `zerofilling` into account for the
-        spectral axis length.
+        The `values` are reshaped to the shape of the other channels.
 
         Parameters
         ----------
         values : array_like
-            Flat array of channel values to store, whose length must equal
-            the product of the pixel area dimensions (scaled by
-            `zerofilling` along the spectral axis).
+            Channel values to store.
         channelname : str
             Name under which the channel is stored in :attr:`data`. Must not
             already exist in the data dictionary.
         zerofilling : int, optional
-            Zero-filling factor applied to the spectral axis length when
-            reshaping `values`.
+            If given, the length of the spectral axis is
+            ``PixelArea[2] * zerofilling`` instead of the length of the other
+            channels.
 
         Raises
         ------
         ValueError
-            If `channelname` already exists in :attr:`data`.
+            If `channelname` already exists in :attr:`data`, or if the number
+            of `values` does not fit.
         """
-        if channelname not in list(self._data.keys()):
-            self._data[channelname] = np.reshape(
-                values,
-                (
-                    int(self.parameters["PixelArea"][0]),
-                    int(self.parameters["PixelArea"][1]),
-                    int(self.parameters["PixelArea"][2]*zerofilling),
-                ),
-            )
+        if channelname in self._data:
+            raise ValueError(f"Channel {channelname!r} already exists.")
+
+        if zerofilling is None and self._data:
+            shape = np.shape(next(iter(self._data.values())))
         else:
-            raise ValueError
+            rows, columns, depth = self.parameters["PixelArea"]
+            points = () if rows == 1 and columns == 1 else (rows, columns)
+            shape = (*points, -1 if zerofilling is None else int(depth * zerofilling))
+        self._data[channelname] = np.reshape(values, shape)
 
 class SingleChannelSpectrum(NeaSpectrum):
     """A single measurement channel paired with its wavenumber axis.
@@ -226,16 +211,9 @@ class SingleChannelSpectrum(NeaSpectrum):
         mode="nanoFTIR",
         channelname="O2A",
     ):
-        super().__init__(data, filename, parameters, mode)
+        super().__init__(data, parameters, filename=filename, mode=mode)
         self._wndata = wndata
-        self.channel = channelname
-        self.order = 0
-        self.datatype = None
-
-    @property
-    def data(self):
-        """Property - data (dict with measurement channels)"""
-        return self._data
+        self.channel = channelname  # also sets channeltype, order and datatype
 
     @property
     def wndata(self):
@@ -249,11 +227,27 @@ class SingleChannelSpectrum(NeaSpectrum):
 
     @channel.setter
     def channel(self, value):
-        self._channel = value
         self.channeltype, self.order, self.datatype = type_from_channelname(value)
+        self._channel = value
 
 
 # TRANSFORMATIONS ------------------------------------------------------------------------------------------------------------------
+def _check_phase(*spectra):
+    """Raise an error if any of the phase spectra is complex."""
+    if any(np.iscomplexobj(spectrum) for spectrum in spectra):
+        raise ValueError(
+            "Phase needs to be real, in radians: use np.angle for complex spectra."
+        )
+
+
+def _unwrap_known(phase):
+    """Unwrap a 1D phase spectrum, ignoring unknown values."""
+    phase = phase.copy()
+    known = np.isfinite(phase)
+    phase[known] = np.unwrap(phase[known])
+    return phase
+
+
 class Transformation:
     """Base class for spectral data transformations.
 
@@ -284,6 +278,8 @@ class Transformation:
 class Cut(Transformation):
     """Crop a spectrum to the wavenumber range [`wavenumber1`, `wavenumber2`].
 
+    Both limits are included and can be given in any order.
+
     Parameters
     ----------
     wavenumber1 : float, optional
@@ -309,31 +305,43 @@ class Cut(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Spectral data values.
+            One-dimensional spectral data values.
         wnaxis : array_like
-            Wavenumber axis values corresponding to `spectrum`.
+            Wavenumber axis values corresponding to `spectrum`, in increasing
+            or decreasing order.
 
         Returns
         -------
-        tuple of array_like
-            The cropped `(spectrum, wnaxis)` pair, restricted to the indices
-            closest to `wn1` and `wn2`.
+        tuple of ndarray
+            Copies of the `(spectrum, wnaxis)` points inside the range, in their
+            original order. They are empty if there are no points in the range.
+
+        Raises
+        ------
+        ValueError
+            If `spectrum` is not one-dimensional or its length differs from
+            the length of `wnaxis`.
         """
-        wn1idx = np.argmin(abs(wnaxis - self.wn1))
-        wn2idx = np.argmin(abs(wnaxis - self.wn2))
-        return spectrum[wn1idx:wn2idx], wnaxis[wn1idx:wn2idx]
+        spectrum, wnaxis = np.asarray(spectrum), np.asarray(wnaxis)
+        if spectrum.ndim != 1 or spectrum.shape != wnaxis.shape:
+            raise ValueError(
+                "Cut needs a 1D spectrum and a wavenumber axis of the same length."
+            )
+
+        low, high = sorted((self.wn1, self.wn2))
+        inside = (wnaxis >= low) & (wnaxis <= high)
+        return spectrum[inside], wnaxis[inside]
     
 class Scale(Transformation):
-    """Scale spectral data by a constant factor, or rotate phase by it.
+    """Scale spectral data by a constant factor.
 
     Parameters
     ----------
     factor : float, optional
-        Multiplicative scale factor. For phase data, interpreted as a
-        rotation applied via complex exponentiation.
+        Multiplicative scale factor.
     datatype : DataTypes, optional
-        Kind of data being scaled; :data:`DataTypes.Phase` is handled via
-        complex rotation, other types via plain multiplication.
+        Kind of data being scaled; scaled :data:`DataTypes.Phase` is wrapped
+        to [-pi, pi].
 
     Attributes
     ----------
@@ -353,19 +361,22 @@ class Scale(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Spectral data values. For :data:`DataTypes.Phase`, may be real
-            (radians) or complex; real values are converted to complex
-            before rotation.
+            Spectral data values. For :data:`DataTypes.Phase`, a real array
+            of angles in radians.
 
         Returns
         -------
         array_like
-            The scaled (or phase-rotated) spectrum.
+            The scaled spectrum.
+
+        Raises
+        ------
+        ValueError
+            If `datatype` is :data:`DataTypes.Phase` and `spectrum` is complex.
         """
         if self.datatype == DataTypes.Phase:
-            if not np.iscomplex(spectrum).any():
-                spectrum = np.exp(spectrum * self.factor * complex(1j))
-            return np.angle(spectrum)
+            _check_phase(spectrum)
+            return np.angle(np.exp(spectrum * self.factor * complex(1j)))
         else:
             return spectrum * self.factor
 
@@ -374,7 +385,8 @@ class LinearNormalize(Transformation):
     """Subtract (or divide by) a linear baseline defined by two reference points.
 
     The baseline is the line through `(wavenumber1, spectrum[wn1])` and
-    `(wavenumber2, spectrum[wn2])`.
+    `(wavenumber2, spectrum[wn2])`. Phase has to be continuous between the
+    references; use :class:`ShiftPhaseToZero` for wrapped phase.
 
     Parameters
     ----------
@@ -417,9 +429,17 @@ class LinearNormalize(Transformation):
             The baseline-corrected spectrum, divided by the baseline for
             :data:`DataTypes.Amplitude` data, otherwise with the baseline
             subtracted.
+
+        Raises
+        ------
+        ValueError
+            If the same point is the closest to both reference wavenumbers.
         """
         wn1idx = np.argmin(abs(wnaxis - self.wn1))
         wn2idx = np.argmin(abs(wnaxis - self.wn2))
+        if wn1idx == wn2idx:
+            raise ValueError("LinearNormalize needs two different reference points.")
+
         m = (spectrum[wn2idx] - spectrum[wn1idx]) / (wnaxis[wn2idx] - wnaxis[wn1idx])
         C = spectrum[wn1idx] - m * wnaxis[wn1idx]
 
@@ -528,8 +548,7 @@ class RotatePhase(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Spectral data values. Real values are converted to complex
-            before rotation.
+            Phase spectrum values: a real array of angles in radians.
         wnaxis : array_like
             Wavenumber axis values corresponding to `spectrum`, used only
             when :attr:`constant_shift` is ``False``.
@@ -537,28 +556,54 @@ class RotatePhase(Transformation):
         Returns
         -------
         array_like
-            The phase (in radians) of the rotated spectrum.
+            The rotated phase spectrum in radians, wrapped to [-pi, pi].
+
+        Raises
+        ------
+        ValueError
+            If `spectrum` is complex.
         """
-        if not np.iscomplex(spectrum).any():
-            spectrum = np.exp(spectrum * complex(1j))
+        _check_phase(spectrum)
 
         if not self.constant_shift:
             angles = wnaxis * np.deg2rad(self.degree) / self.wn_ref
         else:
             angles = np.deg2rad(self.degree)
 
-        return np.angle(spectrum * np.exp(angles * complex(1j)))
+        return np.angle(np.exp((spectrum + angles) * complex(1j)))
 
 
 class ShiftPhaseToZero(Transformation):
     """
     Calculates and applies the phase rotation needed to get a flat, levelled phase spectrum.
     Two reference frequencies have to be provided.
+
+    Parameters
+    ----------
+    wavenumber1 : float, optional
+        First reference wavenumber.
+    wavenumber2 : float, optional
+        Second reference wavenumber.
+    dounwrap : bool, optional
+        If ``True``, unwrap the phase between the references to find its slope.
+        This is needed if the phase changes by more than pi between them, but
+        can give a wrong slope for very noisy spectra. The phase has to change
+        by less than pi between neighbouring points.
+
+    Attributes
+    ----------
+    wn1 : float
+        First reference wavenumber.
+    wn2 : float
+        Second reference wavenumber.
+    dounwrap : bool
+        Whether to unwrap the phase between the references.
     """
 
-    def __init__(self, wavenumber1=1000.0, wavenumber2=2200.0):
+    def __init__(self, wavenumber1=1000.0, wavenumber2=2200.0, dounwrap=False):
         self.wn1 = wavenumber1
         self.wn2 = wavenumber2
+        self.dounwrap = dounwrap
 
     def transform(self, spectrum, wnaxis):
         """Level the phase of `spectrum` using the two configured reference points.
@@ -566,34 +611,42 @@ class ShiftPhaseToZero(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Phase spectrum values. Real values are converted to complex
-            before rotation.
+            Phase spectrum values: a real array of angles in radians.
         wnaxis : array_like
             Wavenumber axis values corresponding to `spectrum`.
 
         Returns
         -------
         array_like
-            The rotated phase spectrum (in radians), flat and equal to zero
-            at `wavenumber1` and `wavenumber2`.
+            The rotated phase spectrum in radians, wrapped to [-pi, pi]. It is
+            zero at the points closest to `wavenumber1` and `wavenumber2`. If
+            the phase is NaN there, the nearest known points between them are
+            used.
+
+        Raises
+        ------
+        ValueError
+            If `spectrum` is complex, or if there are no two different
+            reference points with known phase.
         """
-        if not np.iscomplex(spectrum).any():
-            spectrum = np.exp(spectrum * complex(1j))
+        _check_phase(spectrum)
 
         wn1idx = np.argmin(abs(wnaxis - self.wn1))
         wn2idx = np.argmin(abs(wnaxis - self.wn2))
+        start, stop = sorted((wn1idx, wn2idx))
 
-        theta1 = np.angle(spectrum[wn1idx])
-        wn1 = wnaxis[wn1idx]
-        spectrum = spectrum * np.exp(-theta1 * complex(1j))
+        # Only use known values between the references
+        phase, wn = spectrum[start : stop + 1], wnaxis[start : stop + 1]
+        known = np.isfinite(phase)
+        phase, wn = phase[known], wn[known]
+        if len(phase) < 2:
+            raise ValueError("ShiftPhaseToZero needs two different reference points.")
 
-        theta2 = np.angle(spectrum[wn2idx])
-        wn2 = wnaxis[wn2idx]
-
-        angles = (wnaxis - wn1) * theta2 / (wn2 - wn1)
-        spectrum = np.angle(spectrum * np.exp(-1 * angles * complex(1j)))
-
-        return spectrum
+        # Without the points in between, the change is the smallest possible one
+        phase = np.unwrap(phase if self.dounwrap else phase[[0, -1]])
+        slope = (phase[-1] - phase[0]) / (wn[-1] - wn[0])
+        baseline = phase[0] + slope * (wnaxis - wn[0])
+        return np.angle(np.exp((spectrum - baseline) * complex(1j)))
 
 
 class NormalizeSpectrum(Transformation):
@@ -607,7 +660,7 @@ class NormalizeSpectrum(Transformation):
         normalized via complex division, other types via plain division.
     dounwrap : bool, optional
         If ``True`` and `datatype` is phase-like, unwrap the resulting phase
-        spectrum.
+        spectrum. Unknown values (NaN) are ignored and stay in place.
 
     Attributes
     ----------
@@ -627,7 +680,8 @@ class NormalizeSpectrum(Transformation):
         Parameters
         ----------
         spectrum : array_like
-            Spectral data values to normalize.
+            Spectral data values to normalize. For phase-like data, a real
+            array of angles in radians.
         refspectrum : array_like
             Reference spectral data values, same shape as `spectrum`.
 
@@ -637,13 +691,19 @@ class NormalizeSpectrum(Transformation):
             The normalized spectrum: for phase-like data, the (optionally
             unwrapped) phase difference between `spectrum` and
             `refspectrum`; otherwise the elementwise ratio.
+
+        Raises
+        ------
+        ValueError
+            If the data is phase-like and `spectrum` or `refspectrum` is complex.
         """
         if self.datatype == DataTypes.Phase or self.datatype == DataTypes.Topography:
+            _check_phase(spectrum, refspectrum)
             newspectrum = np.angle(
                 np.exp(spectrum * complex(1j)) / np.exp(refspectrum * complex(1j))
             )
             if self.dounwrap:
-                return np.unwrap(newspectrum)
+                return np.apply_along_axis(_unwrap_known, -1, newspectrum)
             else:
                 return newspectrum
         else:
@@ -658,11 +718,10 @@ class Tools:
     def reshape_spectrum_data(data, params):
         """Reshape flat channel arrays into point/linescan/hyperscan layouts.
 
-        Compensates for the zero-filling NeaSpec applies to Fourier-scan
-        interferograms, and infers the spectral axis length from any
-        available axis channel (``"Depth"``, ``"Index"``, ``"Omega"``,
-        ``"Wavenumber"`` or ``"Wavelength"``), falling back to the pixel
-        area recorded in `params`.
+        The spectral axis length is the number of different values in the
+        first available counter channel (``"Depth"``, ``"Index"`` or
+        ``"Omega"``). Without them, the values are divided equally between
+        the points of the scan, so incomplete scans may not be noticed.
 
         Parameters
         ----------
@@ -670,8 +729,9 @@ class Tools:
             Dictionary mapping channel names to flat arrays of raw values.
             Reshaped in place.
         params : dict
-            Measurement parameter dictionary containing at least ``"Scan"``
-            and ``"PixelArea"`` entries.
+            Measurement parameter dictionary containing at least a
+            ``"PixelArea"`` entry. If it is empty or ``None``, the channels
+            are not reshaped.
 
         Returns
         -------
@@ -680,40 +740,30 @@ class Tools:
             ``(spectral_depth,)`` for point spectra, or
             ``(PixelArea[0], PixelArea[1], spectral_depth)`` for line/hyper
             scans.
+
+        Raises
+        ------
+        ValueError
+            If the channels have different numbers of values, or if they do
+            not fit the scan.
         """
-        # To compensate for the zero-filling that NeaSpec does
-        n = 1
-        if params["Scan"] == "Fourier Scan":
-            n = 2
+        if not params:
+            return data
 
-        allchannels = list(data.keys())
-        if "Depth" in allchannels:
-            spectral_depth = len(np.unique(data["Depth"]))
-        elif "Index" in allchannels:
-            spectral_depth = len(np.unique(data["Index"]))
-        elif "Omega" in allchannels:
-            spectral_depth = len(np.unique(data["Omega"]))
-        elif "Wavenumber" in allchannels:
-            spectral_depth = len(np.unique(data["Wavenumber"]))
-        elif "Wavelength" in allchannels:
-            spectral_depth = len(np.unique(data["Wavelength"]))
-        else:
-            spectral_depth = params["PixelArea"][2] * n
+        rows, columns = params["PixelArea"][:2]
+        points = () if rows == 1 and columns == 1 else (rows, columns)
 
-        for channel in allchannels:
-            # Point spectrum
-            if params["PixelArea"][1] == 1 and params["PixelArea"][0] == 1:
-                data[channel] = np.reshape(data[channel], (spectral_depth))
+        # Counters reveal incomplete maps. Wavenumbers can not be counted, because
+        # they can differ between the points: then divide the values equally.
+        spectral_depth = -1
+        for counter in ("Depth", "Index", "Omega"):
+            if counter in data:
+                spectral_depth = len(np.unique(data[counter]))
+                break
+        if len({np.size(values) for values in data.values()}) > 1:
+            raise ValueError("Channels need to have the same number of values.")
 
-            # Linescan and HyperScan
-            else:
-                data[channel] = np.reshape(
-                    data[channel],
-                    (
-                        params["PixelArea"][0],
-                        params["PixelArea"][1],
-                        spectral_depth,
-                    ),
-                )
+        for channel, values in data.items():
+            data[channel] = np.reshape(values, (*points, spectral_depth))
 
         return data
