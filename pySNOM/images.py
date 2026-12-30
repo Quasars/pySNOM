@@ -22,6 +22,17 @@ DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Topography", "Complex"])
 ChannelTypes = Enum("ChannelTypes", ["None", "Optical", "Mechanical"])
 
 
+def _get_member(enum, name, description):
+    """Return the member of `enum` called `name`, or raise a ValueError."""
+    try:
+        return enum[name]
+    except KeyError:
+        names = ", ".join(enum.__members__)
+        raise ValueError(
+            f"{name!r} is not a {description}, use one of: {names}."
+        ) from None
+
+
 # Full measurement data containing all the measurement channels
 class Measurement:
     def __init__(self, data, filename=None, info=None, mode="None"):
@@ -37,11 +48,7 @@ class Measurement:
 
     @mode.setter
     def mode(self, value: str):
-        try:
-            self._mode = MeasurementModes[value]
-        except ValueError:
-            self._mode = MeasurementModes["AFM"]
-            raise ValueError(value + "is not a measurement mode!")
+        self._mode = _get_member(MeasurementModes, value, "measurement mode")
 
     @property
     def data(self):

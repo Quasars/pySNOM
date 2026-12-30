@@ -14,7 +14,19 @@ from pySNOM.images import (
     ScarRemoval,
     mask_from_datacondition,
     dict_from_imagestack,
+    Measurement,
 )
+
+
+class TestMeasurement(unittest.TestCase):
+    def test_mode(self):
+        measurement = Measurement({}, mode="PTE")
+        self.assertEqual(measurement.mode.name, "PTE")
+        with self.assertRaisesRegex(ValueError, "'XYZ' is not a measurement mode.*AFM"):
+            measurement.mode = "XYZ"
+        self.assertEqual(measurement.mode.name, "PTE")  # the valid one is kept
+        with self.assertRaises(ValueError):
+            Measurement({}, mode="XYZ")
 
 
 class TestLineLevel(unittest.TestCase):

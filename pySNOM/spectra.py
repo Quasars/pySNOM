@@ -9,7 +9,12 @@ steps (cutting, scaling, normalizing, phase rotation and levelling), and the
 
 import numpy as np
 from enum import Enum
-from pySNOM.images import ChannelTypes, DataTypes, type_from_channelname
+from pySNOM.images import (
+    ChannelTypes,
+    DataTypes,
+    _get_member,
+    type_from_channelname,
+)
 from pySNOM.defaults import Defaults
 
 #: Supported spectral measurement modes.
@@ -77,19 +82,7 @@ class NeaSpectrum:
         self._parameters = parameters
         self.data = data
 
-        # set measurement mode
-        try:
-            self._mode = MeasurementModes[mode]
-        except ValueError:
-            self._mode = MeasurementModes["nanoFTIR"]
-            raise ValueError(mode + "is not a measurement mode!")
-
-        try:
-            self._scantype = ScanTypes[scantype]
-        except ValueError:
-            self._scantype = ScanTypes["Point"]
-            raise ValueError(scantype + "is not a measurement mode!")
-
+        # set measurement mode and scan type
         if parameters:
             try:
                 if parameters["PixelArea"][1] == 1 and parameters["PixelArea"][0] == 1:
@@ -104,18 +97,8 @@ class NeaSpectrum:
             except:
                 raise ValueError("Parameters dictionary is not valid!")
         else:
-            # set measurement mode
-            try:
-                self._mode = MeasurementModes[mode]
-            except ValueError:
-                self._mode = MeasurementModes["nanoFTIR"]
-                raise ValueError(mode + "is not a measurement mode!")
-            # set scan type
-            try:
-                self._scantype = ScanTypes[scantype]
-            except ValueError:
-                self._scantype = ScanTypes["Point"]
-                raise ValueError(scantype + "is not a measurement mode!")
+            self._mode = _get_member(MeasurementModes, mode, "measurement mode")
+            self._scantype = _get_member(ScanTypes, scantype, "scan type")
 
     @property
     def data(self):

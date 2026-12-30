@@ -69,6 +69,18 @@ class test_Neaspectrum(unittest.TestCase):
             np.testing.assert_array_equal(s.data["O2A"], np.arange(4))
             self.assertEqual((s.mode, s.scantype), ("PTE", "Point"))
 
+    def test_invalid_mode_and_scantype(self):
+        data = {"O2A": np.arange(4)}
+        with self.assertRaisesRegex(ValueError, "'FTIR' is not a measurement mode.*PTE"):
+            spectra.NeaSpectrum(data, None, mode="FTIR")
+        with self.assertRaisesRegex(ValueError, "'Map' is not a scan type.*LineScan"):
+            spectra.NeaSpectrum(data, None, scantype="Map")
+
+        # they are not used if there are parameters
+        params = {"Scan": "Fourier Scan", "PixelArea": [1, 1, 2]}
+        s = spectra.NeaSpectrum(data, params, scantype="Map", mode="FTIR")
+        self.assertEqual((s.mode, s.scantype), ("nanoFTIR", "Point"))
+
     def test_singlechannelspectrum_object(self):
         for f, scantype, shape in (
             ("datasets/testspectrum_singlepoint.txt", "Point", (2048,)),
