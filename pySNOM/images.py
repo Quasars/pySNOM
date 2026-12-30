@@ -76,11 +76,14 @@ class Measurement:
     def image_from_channel(self, channelname: str):
         """Returns a single Image object with the requred channeldata"""
         channeldata = self.extract_channel(channelname)
+        _, order, datatype = type_from_channelname(channelname)
         singleimage = GwyImage(
             channeldata,
             filename=self.filename,
-            mode=self.mode,
-            channel=channelname,
+            mode=self.mode.name,
+            channelname=channelname,
+            order=order,
+            datatype=datatype,
             info=self.info,
         )
 

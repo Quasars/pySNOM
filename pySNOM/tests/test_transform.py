@@ -1,7 +1,10 @@
+import os
 import unittest
 
 import numpy as np
 
+import pySNOM
+from pySNOM import readers
 from pySNOM.images import (
     LineLevel,
     BackgroundPolyFit,
@@ -27,6 +30,29 @@ class TestMeasurement(unittest.TestCase):
         self.assertEqual(measurement.mode.name, "PTE")  # the valid one is kept
         with self.assertRaises(ValueError):
             Measurement({}, mode="XYZ")
+
+    def test_image_from_channel(self):
+        path = os.path.join(pySNOM.__path__[0], "datasets/testPsHetData.gwy")
+        field = readers.GwyReader(path).read()["O3A raw"]
+        data = {"O3A raw": field, "O2P raw": field, "Z raw": field}
+
+        for kwargs in ({"mode": "PsHet"}, {"info": {"Scan": "2D (PsHet)"}}):
+            measurement = Measurement(data, filename=path, **kwargs)
+            for name, channeltype, order, datatype in (
+                ("O3A raw", "Optical", 3, "Amplitude"),
+                ("O2P raw", "Optical", 2, "Phase"),
+                ("Z raw", "None", 0, "Topography"),
+            ):
+                with self.subTest(name=name, kwargs=kwargs):
+                    image = measurement.image_from_channel(name)
+                    np.testing.assert_array_equal(image.data, field.data)
+                    self.assertEqual((image.xreal, image.yreal), (field.xreal, field.yreal))
+                    self.assertEqual((image.filename, image.channel), (path, name))
+                    self.assertEqual(image.mode, measurement.mode)
+                    self.assertEqual(image.mode.name, "PsHet")
+                    self.assertEqual(image.info, measurement.info)
+                    self.assertEqual(image.channeltype.name, channeltype)
+                    self.assertEqual((image.order, image.datatype.name), (order, datatype))
 
 
 class TestLineLevel(unittest.TestCase):
