@@ -76,14 +76,11 @@ class Measurement:
     def image_from_channel(self, channelname: str):
         """Returns a single Image object with the requred channeldata"""
         channeldata = self.extract_channel(channelname)
-        _, order, datatype = type_from_channelname(channelname)
         singleimage = GwyImage(
             channeldata,
             filename=self.filename,
             mode=self.mode.name,
             channelname=channelname,
-            order=order,
-            datatype=datatype,
             info=self.info,
         )
 
@@ -98,15 +95,17 @@ class Image(Measurement):
         filename=None,
         mode="AFM",
         channelname="Z raw",
-        order=0,
-        datatype=DataTypes["Topography"],
+        order=None,
+        datatype=None,
         info=None,
     ):
         super().__init__(data, filename, info=info, mode=mode)
         # Describing channel and datatype
-        self.channel = channelname  # Full channel name
-        self.order = int(order)  # Order, nth
-        self.datatype = datatype  # Amplitude, Phase, Topography - Enum DataTypes
+        self.channel = channelname  # Full channel name, also sets the order and datatype
+        if order is not None:
+            self.order = int(order)  # Order, nth
+        if datatype is not None:
+            self.datatype = datatype  # Amplitude, Phase, Topography - Enum DataTypes
 
         self.data = data
         self.xoff = 0
@@ -144,8 +143,8 @@ class GwyImage(Image):
         filename=None,
         mode="AFM",
         channelname="Z raw",
-        order=0,
-        datatype=DataTypes["Topography"],
+        order=None,
+        datatype=None,
         info=None,
     ):
         super().__init__(

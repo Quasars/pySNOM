@@ -6,6 +6,8 @@ import numpy as np
 import pySNOM
 from pySNOM import readers
 from pySNOM.images import (
+    GwyImage,
+    Image,
     LineLevel,
     BackgroundPolyFit,
     MaskedBackgroundPolyFit,
@@ -53,6 +55,37 @@ class TestMeasurement(unittest.TestCase):
                     self.assertEqual(image.info, measurement.info)
                     self.assertEqual(image.channeltype.name, channeltype)
                     self.assertEqual((image.order, image.datatype.name), (order, datatype))
+
+
+class TestImage(unittest.TestCase):
+    def setUp(self):
+        path = os.path.join(pySNOM.__path__[0], "datasets/testPsHetData.gwy")
+        self.field = readers.GwyReader(path).read()["O3A raw"]
+
+    def images(self, **kwargs):
+        yield Image(self.field.data, **kwargs)
+        yield GwyImage(self.field, **kwargs)
+
+    def test_labels_from_channelname(self):
+        for name, order, datatype in (
+            ("O3A raw", 3, DataTypes.Amplitude),
+            ("O2P raw", 2, DataTypes.Phase),
+            ("M1A raw", 1, DataTypes.Amplitude),
+            ("Z raw", 0, DataTypes.Topography),
+        ):
+            for image in self.images(channelname=name):
+                with self.subTest(name=name, image=type(image).__name__):
+                    self.assertEqual((image.order, image.datatype), (order, datatype))
+
+        for image in self.images():
+            self.assertEqual(image.channel, "Z raw")
+            self.assertEqual((image.order, image.datatype), (0, DataTypes.Topography))
+
+    def test_given_labels(self):
+        for image in self.images(channelname="O3A raw", order=0):
+            self.assertEqual((image.order, image.datatype), (0, DataTypes.Amplitude))
+        for image in self.images(channelname="O3A raw", datatype=DataTypes.Phase):
+            self.assertEqual((image.order, image.datatype), (3, DataTypes.Phase))
 
 
 class TestLineLevel(unittest.TestCase):
