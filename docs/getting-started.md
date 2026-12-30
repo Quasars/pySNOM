@@ -41,24 +41,24 @@ sequence to build up a processing pipeline.
 
 ## Image processing
 
-Read a single channel from a Gwyddion file with `GwyReader`, wrap it in an
-`Image`, and apply a chain of transformations such as `LineLevel` and
+Read a single channel from a Gwyddion file with `GwyReader`, wrap it in a
+`GwyImage`, and apply a chain of transformations such as `LineLevel` and
 `BackgroundPolyFit`:
 
 ```python
 from pySNOM.readers import GwyReader
-from pySNOM.images import Image, LineLevel, BackgroundPolyFit, DataTypes
+from pySNOM.images import GwyImage, LineLevel, BackgroundPolyFit, DataTypes
 
 reader = GwyReader(fullfilepath="measurement.gwy", channelname="O3A raw")
 gwy_data = reader.read()
 
-image = Image(gwy_data, channelname="O3A raw")
+image = GwyImage(gwy_data, channelname="O3A raw")
 
 leveled = LineLevel(method="median", datatype=DataTypes.Amplitude)
 image.data = leveled.transform(image.data)
 
 flattened = BackgroundPolyFit(xorder=1, yorder=1, datatype=DataTypes.Amplitude)
-image.data = flattened.transform(image.data)
+image.data, background = flattened.transform(image.data)
 ```
 
 For stacks of images acquired at different wavenumbers (for example
