@@ -12,7 +12,7 @@ from enum import Enum
 from pySNOM.images import (
     ChannelTypes,
     DataTypes,
-    _get_member,
+    _lookup,
     type_from_channelname,
 )
 from pySNOM.defaults import Defaults
@@ -80,25 +80,32 @@ class NeaSpectrum:
     ):
         self.filename = filename  # Full path with name
         self._parameters = parameters
-        self.data = data
 
         # set measurement mode and scan type
         if parameters:
+            missing = [name for name in ("Scan", "PixelArea") if name not in parameters]
+            if missing:
+                raise ValueError(f"Missing from the parameters: {', '.join(missing)}.")
+
+            mode = _lookup(
+                Defaults().spectral_mode_defs, parameters["Scan"], "known spectral scan"
+            )
             try:
-                if parameters["PixelArea"][1] == 1 and parameters["PixelArea"][0] == 1:
-                    self._scantype = ScanTypes["Point"]
-                elif parameters["PixelArea"][1] == 1 or parameters["PixelArea"][0] == 1:
-                    self._scantype = ScanTypes["LineScan"]
-                else:
-                    self._scantype = ScanTypes["HyperScan"]
-                self._mode = MeasurementModes[
-                    Defaults().spectral_mode_defs[parameters["Scan"]]
-                ]
-            except:
-                raise ValueError("Parameters dictionary is not valid!")
-        else:
-            self._mode = _get_member(MeasurementModes, mode, "measurement mode")
-            self._scantype = _get_member(ScanTypes, scantype, "scan type")
+                rows, columns = parameters["PixelArea"][:2]
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"PixelArea is not valid: {parameters['PixelArea']!r}."
+                ) from None
+            if rows == 1 and columns == 1:
+                scantype = "Point"
+            elif rows == 1 or columns == 1:
+                scantype = "LineScan"
+            else:
+                scantype = "HyperScan"
+        self._mode = _lookup(MeasurementModes.__members__, mode, "measurement mode")
+        self._scantype = _lookup(ScanTypes.__members__, scantype, "scan type")
+
+        self.data = data  # reshaped with the parameters
 
     @property
     def data(self):
@@ -220,8 +227,8 @@ class SingleChannelSpectrum(NeaSpectrum):
 
     @channel.setter
     def channel(self, value):
-        self._channel = value
         self.channeltype, self.order, self.datatype = type_from_channelname(value)
+        self._channel = value
 
 
 # TRANSFORMATIONS ------------------------------------------------------------------------------------------------------------------

@@ -22,12 +22,12 @@ DataTypes = Enum("DataTypes", ["Amplitude", "Phase", "Topography", "Complex"])
 ChannelTypes = Enum("ChannelTypes", ["None", "Optical", "Mechanical"])
 
 
-def _get_member(enum, name, description):
-    """Return the member of `enum` called `name`, or raise a ValueError."""
+def _lookup(options, name, description):
+    """Return the option called `name` from a dictionary, or raise a ValueError."""
     try:
-        return enum[name]
+        return options[name]
     except KeyError:
-        names = ", ".join(enum.__members__)
+        names = ", ".join(options)
         raise ValueError(
             f"{name!r} is not a {description}, use one of: {names}."
         ) from None
@@ -48,7 +48,7 @@ class Measurement:
 
     @mode.setter
     def mode(self, value: str):
-        self._mode = _get_member(MeasurementModes, value, "measurement mode")
+        self._mode = _lookup(MeasurementModes.__members__, value, "measurement mode")
 
     @property
     def data(self):
@@ -65,7 +65,7 @@ class Measurement:
         self._info = info
         if not info == None:
             m = self._info["Scan"]
-            self.mode = Defaults().image_mode_defs[m]
+            self.mode = _lookup(Defaults().image_mode_defs, m, "known image scan")
 
     # METHODS --------------------------------------------------------------------------------------
     def extract_channel(self, channelname: str):
@@ -132,8 +132,8 @@ class Image(Measurement):
 
     @channel.setter
     def channel(self, value):
-        self._channel = value
         self.channeltype, self.order, self.datatype = type_from_channelname(value)
+        self._channel = value
 
 
 class GwyImage(Image):
@@ -180,10 +180,16 @@ class GwyImage(Image):
 
 
 def type_from_channelname(channelname):
-    channel_strings = ["M(.?)A", "M(.?)P", "O(.?)A", "O(.?)P", "Z C", "Z raw"]
+    channel_strings = [r"M\dA", r"M\dP", r"O\dA", r"O\dP", "Z C", "Z raw"]
+    channel_name = None
     for pattern in channel_strings:
         if re.search(pattern, channelname) is not None:
             channel_name = re.search(pattern, channelname)[0]
+    if channel_name is None:
+        raise ValueError(
+            f"The type of channel {channelname!r} is not known: its name needs to "
+            "contain, for example, O2A, M1P, Z C or Z raw."
+        )
 
     if channel_name[0] == "O":
         channeltype = ChannelTypes["Optical"]

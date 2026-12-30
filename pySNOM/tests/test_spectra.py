@@ -81,6 +81,33 @@ class test_Neaspectrum(unittest.TestCase):
         s = spectra.NeaSpectrum(data, params, scantype="Map", mode="FTIR")
         self.assertEqual((s.mode, s.scantype), ("nanoFTIR", "Point"))
 
+    def test_invalid_parameters(self):
+        data = {"O2A": np.arange(4)}
+        valid = {"Scan": "Fourier Scan", "PixelArea": [1, 1, 2]}
+        for params, message in (
+            ({"PixelArea": [1, 1, 2]}, "Missing.*: Scan"),
+            ({"Scan": "Fourier Scan"}, "Missing.*: PixelArea"),
+            ({"Averaging": 1}, "Missing.*: Scan, PixelArea"),
+            ({**valid, "Scan": "XYZ"}, "'XYZ' is not a known spectral scan.*Fourier"),
+            ({**valid, "PixelArea": 1.0}, "PixelArea is not valid: 1.0"),
+            ({**valid, "PixelArea": [1]}, "PixelArea is not valid"),
+        ):
+            with self.subTest(params=params):
+                with self.assertRaisesRegex(ValueError, message):
+                    spectra.NeaSpectrum(data, params)
+
+    def test_unknown_channel(self):
+        with self.assertRaisesRegex(ValueError, "'Data' is not known"):
+            spectra.SingleChannelSpectrum(
+                {"Data": np.arange(4)}, np.arange(4), channelname="Data"
+            )
+
+        s = spectra.SingleChannelSpectrum({"O3P": np.arange(4)}, np.arange(4))
+        s.channel = "O3P"
+        with self.assertRaises(ValueError):
+            s.channel = "Wavenumber"
+        self.assertEqual((s.channel, s.order), ("O3P", 3))  # the valid one is kept
+
     def test_singlechannelspectrum_object(self):
         for f, scantype, shape in (
             ("datasets/testspectrum_singlepoint.txt", "Point", (2048,)),

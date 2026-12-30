@@ -19,6 +19,7 @@ from pySNOM.images import (
     ScarRemoval,
     mask_from_datacondition,
     dict_from_imagestack,
+    type_from_channelname,
     Measurement,
 )
 
@@ -32,6 +33,10 @@ class TestMeasurement(unittest.TestCase):
         self.assertEqual(measurement.mode.name, "PTE")  # the valid one is kept
         with self.assertRaises(ValueError):
             Measurement({}, mode="XYZ")
+
+    def test_unknown_scan(self):
+        with self.assertRaisesRegex(ValueError, "'XYZ' is not a known image scan.*AFM"):
+            Measurement({}, info={"Scan": "XYZ"})
 
     def test_image_from_channel(self):
         path = os.path.join(pySNOM.__path__[0], "datasets/testPsHetData.gwy")
@@ -80,6 +85,24 @@ class TestImage(unittest.TestCase):
         for image in self.images():
             self.assertEqual(image.channel, "Z raw")
             self.assertEqual((image.order, image.datatype), (0, DataTypes.Topography))
+
+    def test_type_from_channelname(self):
+        for name, expected in (
+            ("O2A", ("Optical", 2, "Amplitude")),
+            ("R-O3P raw", ("Optical", 3, "Phase")),
+            ("M1A raw", ("Mechanical", 1, "Amplitude")),
+            ("M0P", ("Mechanical", 0, "Phase")),
+            ("Z C", ("None", 0, "Topography")),
+            ("Z raw", ("None", 0, "Topography")),
+        ):
+            with self.subTest(name=name):
+                channeltype, order, datatype = type_from_channelname(name)
+                self.assertEqual((channeltype.name, order, datatype.name), expected)
+
+        for name in ("Data", "Wavenumber", "O2", "OA", "O10A", ""):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, f"'{name}' is not known"):
+                    type_from_channelname(name)
 
     def test_given_labels(self):
         for image in self.images(channelname="O3A raw", order=0):
